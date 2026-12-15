@@ -27,6 +27,7 @@ An already installed iPhone XR can import its verified boot bundle with:
 `install` and `full` also check that the signed binaries selected for deployment occur in the chosen boot package's TrustCache v2 payload. The current V58 package lacks the CDHashes of the staged camera pair, so those commands reject that combination.
 
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` generates a separate local TrustCache v2 and IM4P candidate. It verifies the IM4P payload by extracting it again and records the input and output hashes. This command leaves the V58 boot package untouched. A candidate TrustCache is not a bootable package and does not satisfy `install`.
+Add `--use-built` to select the eight files built by this CLI. The command checks their build-report hashes before merging CDHashes. The current local candidate contains all eight.
 
 See the [complete CLI guide](docs/XR26_FULL_CLI.md) and [validation status](docs/VALIDATION.md)
 for requirements, stage-by-stage use, DFU steps, and current limitations.
@@ -38,6 +39,8 @@ for requirements, stage-by-stage use, DFU steps, and current limitations.
 - `runtime/` — four arm64e Objective-C runtime compatibility sources and a text-only AppleKeyStore symbol stub
 
 `./xr26.sh prepare` verifies the three IPSWs and compiles the four runtime libraries into the configured workspace under `xr26-inspector/runtime`. `./xr26.sh build-runtime` performs the same verified compilation step. The build report records source, linker input, toolchain, IPSW and output hashes. Repeated runs reuse matching local outputs. This does not assemble a system image or device boot bundle.
+
+`./xr26.sh build-components --components-source /path/to/four/originals` weak-links and re-signs four locally supplied `.orig` system components. It checks their signing identifiers and preserved entitlements, then writes a build report. The operator must verify each original's provenance from the selected firmware. These newly signed files have new CDHashes.
 
 `./xr26.sh stage-assets --ipad-root /path/to/mounted/ipad/system --stage-output /path/to/staging/h11_stage` copies selected A12 data assets and records their hashes. The user must independently verify that the mounted image comes from the selected iPad IPSW. This step does not mount or decrypt an image.
 

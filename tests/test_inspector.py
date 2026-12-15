@@ -158,3 +158,22 @@ class InspectorTests(unittest.TestCase):
         self.assertFalse(first["reused"])
         self.assertTrue(second["reused"])
         self.assertEqual(pack.call_count, 1)
+
+    def test_built_binary_sources_rejects_tampering(self):
+        from xr26_inspector.runtime_build import sha256
+        root = self.root / "xr26-inspector"
+        for folder, names in (("runtime", ("l8keychain.dylib", "xra1n_coreauth.dylib", "xra1n_poster.dylib", "xrcam.dylib")),
+                              ("components", ("securityd.patched", "coreauthd.patched", "PosterBoard.patched", "cameracaptured.patched"))):
+            target = root / folder
+            target.mkdir(parents=True)
+            records = {}
+            for name in names:
+                path = target / name
+                path.write_bytes(name.encode())
+                records[name] = {"sha256": sha256(path)}
+            (target / "build.json").write_text(json.dumps({"files": records}))
+        sources = cli.built_binary_sources(self.config)
+        self.assertEqual(len(sources), 8)
+        sources["xrcam.dylib"].write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "报告不符"):
+            cli.built_binary_sources(self.config)

@@ -4,12 +4,13 @@ import shlex
 import zipfile
 from pathlib import Path
 
-from . import asset_stage, boot, device_check, ramdisk_deploy, runtime_build, trustcache
-from .config import CONFIG, HOME, TARGETS, firmware_folder, save, settings
+from . import asset_stage, boot, components_build, device_check, ramdisk_deploy, runtime_build, trustcache
+from .config import CONFIG, HOME, TARGETS, firmware_folder, load, save, settings
 from .env_check import check
 from .env_check import _which
 from .firmware_audit import audit, discover, inventory
 from .logging_utils import setup
+from .runtime_build import sha256
 
 MENU = """
   iOS 26.0.1 for iPhone XR (N841AP)  ·  Interactive CLI
@@ -25,6 +26,7 @@ MENU = """
   10 Stage Assets · 从本地 iPad 系统挂载点暂存 A12 数据资产
   11 Device · 只读确认当前设备为 XR 18.7.12 (22H390)
   12 TrustCache · 离线生成包含暂存组件的候选缓存
+  13 Build Components · 对 4 个系统组件弱链接并重签
   0  退出
 """
 
@@ -85,11 +87,28 @@ def adopt_bundle(config_path: Path, bundle_dir: Path) -> None:
     print(f"已导入并保存启动包: {boot_sh.parent}")
 
 
+def built_binary_sources(config: dict) -> dict[str, Path]:
+    root = Path(config["workspace"]) / "xr26-inspector"
+    names = (("runtime", "l8keychain.dylib"), ("components", "securityd.patched"),
+             ("runtime", "xra1n_coreauth.dylib"), ("components", "coreauthd.patched"),
+             ("runtime", "xra1n_poster.dylib"), ("components", "PosterBoard.patched"),
+             ("runtime", "xrcam.dylib"), ("components", "cameracaptured.patched"))
+    result = {}
+    for folder, name in names:
+        path = root / folder / name
+        report = load(root / folder / "build.json")
+        record = report.get("files", {}).get(name, {})
+        if not path.is_file() or record.get("sha256") != sha256(path):
+            raise ValueError(f"构建产物缺失或与报告不符: {path}")
+        result[name] = path
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache"],
+        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
     parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
@@ -97,10 +116,12 @@ def main(argv=None):
     parser.add_argument("--ssh-key", type=Path, help="维护环境 SSH 私钥")
     parser.add_argument("--ramdisk-boot", type=Path, help="已制作的维护环境 boot.sh")
     parser.add_argument("--runtime-source", type=Path, help="四个兼容库源码所在目录")
+    parser.add_argument("--components-source", type=Path, help="四个 .orig 系统组件所在目录")
     parser.add_argument("--ipad-root", type=Path, help="已挂载的 iPad A12 26.0.1 系统根目录")
     parser.add_argument("--stage-output", type=Path, help="A12 数据资产暂存目录")
     parser.add_argument("--ipsw-tool", type=Path, help="本地 ipsw 可执行文件")
     parser.add_argument("--img4-tool", type=Path, help="本地 img4 可执行文件")
+    parser.add_argument("--use-built", action="store_true", help="trustcache 使用本工具新构建的八个组件")
     parser.add_argument("--force", action="store_true", help="verify 时忽略缓存")
     parser.add_argument("--execute", action="store_true", help="实际执行设备写入或引导（默认 dry-run）")
     parser.add_argument("--serial", type=str, default="/dev/cu.usbserial-A507BMX4", help="DCSD 串口设备路径")
@@ -110,7 +131,7 @@ def main(argv=None):
     menu = args.action == "menu"
     actions = {
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -122,7 +143,7 @@ def main(argv=None):
                 if choice == "0":
                     return 0
                 if choice not in actions:
-                    print("请输入 0 至 12")
+                    print("请输入 0 至 13")
                     continue
                 action = actions[choice]
 
@@ -149,9 +170,10 @@ def main(argv=None):
                 names = ("l8keychain.dylib", "securityd.patched", "xra1n_coreauth.dylib",
                          "coreauthd.patched", "xra1n_poster.dylib", "PosterBoard.patched",
                          "xrcam.dylib", "cameracaptured.patched")
+                binaries = (built_binary_sources(cfg) if args.use_built else {name: stage / name for name in names})
                 result = trustcache.build_candidate(bundle / "RestoreTrustCache.bin",
-                    {name: stage / name for name in names},
-                    Path(cfg["workspace"]) / "xr26-inspector" / "trustcache-candidate",
+                    binaries,
+                    Path(cfg["workspace"]) / "xr26-inspector" / ("trustcache-built-candidate" if args.use_built else "trustcache-candidate"),
                     ipsw_path, img4_path, force=args.force)
                 print(f"候选 TrustCache 已校验，新增 {len(result['added'])} 项，复用={result['reused']}。尚未生成启动包。")
             elif action == "adopt":
@@ -188,7 +210,7 @@ def main(argv=None):
                 do_exec = args.execute or (menu and ask_yes("确认设备已进入 pwned DFU 并实际引导 iOS 26.0.1？"))
                 rc = boot.boot_ios26(boot_sh=boot_sh, serial=args.serial if do_exec else None, execute=do_exec)
                 print(f"启动返回码: {rc}")
-            elif action in ("prepare", "verify", "full", "build-runtime", "stage-assets"):
+            elif action in ("prepare", "verify", "full", "build-runtime", "stage-assets", "build-components"):
                 config = settings(CONFIG)
                 if not config and args.source:
                     discovered = discover(source.expanduser())
@@ -205,6 +227,11 @@ def main(argv=None):
                             Path(config["workspace"]) / "xr26-inspector" / "runtime",
                             ipsw_hashes={key: item["sha256"] for key, item in verified.items()}, force=args.force)
                     print(f"已编译或复用 {len(built['files'])} 个 arm64e 兼容库。")
+                if action == "build-components" or (args.components_source and action in ("prepare", "full")):
+                    component_source = args.components_source or firmware_folder(config) / "work/tccd-debug"
+                    built = components_build.build_components(component_source,
+                        Path(config["workspace"]) / "xr26-inspector" / "components", force=args.force)
+                    print(f"已构建或复用 {len(built['files'])} 个重签组件。原件来源目录: {component_source}")
                 if action == "stage-assets" or (args.ipad_root and action in ("prepare", "full")):
                     root = args.ipad_root or ask_path("已挂载的 iPad 系统根目录")
                     output = args.stage_output or Path(config["workspace"]) / "xr26-inspector" / "h11_stage"
