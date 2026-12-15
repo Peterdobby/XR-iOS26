@@ -30,7 +30,7 @@ The repository does not currently provide a verified install from a stock iPhone
 - `populate-volumes` now has a first-stage maintenance-SSH implementation for the three independent XR26 volumes. It checks the live name/node map before creation, confirms native positions after each new volume, streams image data with readback SHA-384, synchronizes trees, marks completed targets for repeat runs, then unmounts and checks the target filesystems. The remote execution path has simulated SSH tests and a real-image dry run only. No real device write has been performed with this new code, and this stage does not handle Preboot, native Data role or boot packaging.
 - On 15 December 2026 a read-only USB inventory listed one device, but `ideviceinfo` returned `Invalid HostID (-21)` for version and build queries. This does not establish its current installed version. No pairing or device write was attempted during this audit.
 
-The new `device` command records a read-only normal-mode baseline in `device-baseline.json` and exits nonzero if the XR 18.7.12 build cannot be confirmed. The current connected device still fails that check because of `Invalid HostID`. This check does not substitute for a post-install device readback.
+The new `device` command records a read-only normal-mode baseline in `device-baseline.json` and exits nonzero if the XR 18.7.12 build cannot be confirmed. An earlier connected-device check failed with `Invalid HostID`; a later check enumerated no USB device. Neither established the current installed build. This check does not substitute for a post-install device readback.
 
 ## Missing integration and verification
 
