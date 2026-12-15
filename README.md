@@ -21,7 +21,7 @@ For three locally downloaded official IPSWs, use the two main commands:
 
 `make-custom` performs local IPSW checks, image extraction, runtime and component builds, A12 asset staging, TrustCache updates, and two ticketed boot drafts. The drafts use locally supplied V58 disk-boot and V12k maintenance source bundles and local device tickets. The repository does not distribute those device-bound files. `flash` is a no-write readiness check by default. `flash --execute --loader /path/to/usbliter8ctl` runs the experimental device stages and stops after reboot. Add `--boot-after-install` to prompt for the required pwned DFU and attempt the tethered disk boot in the same invocation. Neither execute path has been device-tested with this repository.
 
-The `full` command still serves as the earlier readiness checker. It is not an alias for `make-custom` and `flash` yet.
+`full --firmware-dir /path/to/official-ipsws --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` runs `make-custom` followed by the no-write `flash` preflight. Add `--execute` only when ready for the experimental device stages. Like the two separate commands, it still needs the local boot-source bundles and device tickets.
 
 An already installed iPhone XR can import its verified boot bundle with:
 
@@ -31,7 +31,7 @@ An already installed iPhone XR can import its verified boot bundle with:
 ```
 
 `adopt` now verifies the size and SHA-256 of every file listed in the bundle's `readback.json`. Existing local V58 bundles invoke scripts from a separate project through absolute paths. That dependency must be packaged before this launcher can work on a clean Mac.
-`install` and `full` also check that the signed binaries selected for deployment occur in the chosen boot package's TrustCache v2 payload. The current V58 package lacks the CDHashes of the staged camera pair, so those commands reject that combination.
+`install` checks the selected boot package's TrustCache v2 payload. The older V58 package lacks the CDHashes of the staged camera pair, so that direct combination is rejected. `full` uses the newly built candidate TrustCache and checks all eight signed binaries before any device stage.
 
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` generates a separate local TrustCache v2 and IM4P candidate. It verifies the IM4P payload by extracting it again and records the input and output hashes. This command leaves the V58 boot package untouched. A candidate TrustCache is not a bootable package and does not satisfy `install`.
 Add `--use-built` to select the eight files built by this CLI. The command checks their build-report hashes before merging CDHashes. The current local candidate contains all eight.

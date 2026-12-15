@@ -205,7 +205,7 @@ def main(argv=None):
 
             if action == "configure":
                 configure(CONFIG, source.expanduser())
-            elif action == "make-custom":
+            elif action in ("make-custom", "full"):
                 cfg = settings(CONFIG)
                 if args.source:
                     discovered = discover(source.expanduser())
@@ -236,6 +236,12 @@ def main(argv=None):
                     maintenance_bundle=maintenance, ticket=args.ticket,
                     maintenance_ticket=args.maintenance_ticket, image_paths=images, force=args.force)
                 print(f"离线候选已构建: {result['runtime_files']} 个兼容库、{result['component_files']} 个系统组件、{result['assets']} 个 A12 资产。设备尚未安装或引导。")
+                if action == "full":
+                    key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                    state = workflow.flash(cfg, loader=args.loader or Path(_which("usbliter8ctl")),
+                        irecovery=args.irecovery_tool or Path(_which("irecovery")), ssh_key=key,
+                        execute=args.execute, maintenance_ready=args.maintenance_ready)
+                    print(f"完整流程 {'设备安装阶段完成' if args.execute else 'dry-run 通过'}，待部署 {state['planned_files']} 个文件。启动结果仍需设备验证。")
             elif action == "flash":
                 cfg = settings(CONFIG)
                 if not cfg:
@@ -467,7 +473,7 @@ def main(argv=None):
                 do_exec = args.execute or (menu and ask_yes("确认设备已进入 pwned DFU 并实际引导 iOS 26.0.1？"))
                 rc = boot.boot_ios26(boot_sh=boot_sh, serial=args.serial if do_exec else None, execute=do_exec)
                 print(f"启动返回码: {rc}")
-            elif action in ("prepare", "verify", "full", "build-runtime", "stage-assets", "build-components", "extract-image", "prepare-offline"):
+            elif action in ("prepare", "verify", "build-runtime", "stage-assets", "build-components", "extract-image", "prepare-offline"):
                 config = settings(CONFIG)
                 if not config and args.source:
                     discovered = discover(source.expanduser())
@@ -485,7 +491,7 @@ def main(argv=None):
                     output = args.image_output or Path(config["workspace"]) / "xr26-inspector" / "images"
                     extracted = image_extract.extract_image(args.image, config, output, local_ipsw, force=args.force)
                     print(f"镜像已提取并与 IPSW 清单校验: {extracted['image']}，复用={extracted['reused']}")
-                if action in ("prepare", "full", "build-runtime", "prepare-offline"):
+                if action in ("prepare", "build-runtime", "prepare-offline"):
                     source_dir = args.runtime_source or runtime_sources()
                     built = runtime_build.build_runtime(source_dir,
                             Path(config["workspace"]) / "xr26-inspector" / "runtime",
@@ -521,7 +527,7 @@ def main(argv=None):
                             built_binary_sources(config), output_root / "trustcache-built-candidate",
                             local_ipsw, args.img4_tool, force=args.force)
                         print(f"另已生成离线 TrustCache 候选，新增 {len(candidate['added'])} 项。")
-                if action == "build-components" or ((args.components_source or args.components_root) and action in ("prepare", "full")):
+                if action == "build-components" or ((args.components_source or args.components_root) and action == "prepare"):
                     if args.components_source and args.components_root:
                         raise ValueError("--components-source 与 --components-root 只能选择一个")
                     component_source = args.components_root or args.components_source or firmware_folder(config) / "work/tccd-debug"
@@ -531,21 +537,11 @@ def main(argv=None):
                         ipsw_path=Path(config["ipad"]) if args.components_root else None,
                         force=args.force)
                     print(f"已构建或复用 {len(built['files'])} 个重签组件。原件来源目录: {component_source}")
-                if action == "stage-assets" or (args.ipad_root and action in ("prepare", "full")):
+                if action == "stage-assets" or (args.ipad_root and action == "prepare"):
                     root = args.ipad_root or ask_path("已挂载的 iPad 系统根目录")
                     output = args.stage_output or Path(config["workspace"]) / "xr26-inspector" / "h11_stage"
                     staged = asset_stage.stage_h11_assets(root, output, ipsw_path=Path(config["ipad"]))
                     print(f"已从 {root} 暂存 {staged['count']} 个 A12 数据资产，并核对所选 iPad IPSW 清单。")
-                if action == "full":
-                    tc = boot.resolve_boot_script(config, args.existing_bundle).parent / "RestoreTrustCache.bin"
-                    overrides = built_binary_sources(config) if args.use_built else None
-                    stages = (Path(config["workspace"]) / "xr26-inspector" / "h11_stage",) if args.use_built else None
-                    preview = ramdisk_deploy.deploy_fixes(tccd_dir=args.staging_dir or firmware_folder(config) / "work/tccd-debug",
-                                                          trustcache_bin=tc, dry_run=True,
-                                                          binary_overrides=overrides, stage_dirs=stages)
-                    print(f"固件校验完成。当前工作区有 {preview['total_files']} 个暂存文件，完整性检查 {'通过' if preview['complete'] else '未通过'}。full 尚未构建系统卷、启动包或执行安装。")
-                    if not preview["complete"]:
-                        raise ValueError("暂存文件与启动包不匹配: " + "; ".join(preview["missing"] + preview["problems"]))
             if not menu:
                 return 0
         except (KeyboardInterrupt, EOFError):

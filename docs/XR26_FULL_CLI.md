@@ -6,6 +6,8 @@
 
 `flash` verifies the offline candidates, three system images, eight signed binaries, 210 staged assets and the deployment TrustCache without connecting to the device. `flash --execute --loader /path/to/usbliter8ctl` sequences maintenance RAM upload, three XR26 volumes, Data population, Preboot, Data role changes and final compatibility file deployment. The device reboots at the end. A further pwned DFU and `boot-disk-candidate --execute` are required for tethered iOS 26 boot. Add `--boot-after-install` to perform that last upload after an interactive DFU prompt. This execute path has simulated tests only. A current matching device ticket is required at each RAM boot.
 
+`full` runs `make-custom` and then `flash` in the same invocation. Its default is an offline build plus a no-write deployment preflight. `full --execute` continues through the same experimental device stages as `flash --execute`.
+
 ## Required official IPSWs (local)
 
 1. `iPhone11,8` — iOS 18.7.12 (`22H390`)
@@ -14,7 +16,7 @@
 
 ## Stage-by-stage commands
 
-The first three commands inspect local firmware. The remaining commands require separately built artifacts and a matching device environment. This repository's `full` command does not produce those artifacts. No stock 18.7.12 to 26.0.1 installation has been verified. See [source and log audit](END_TO_END_AUDIT.md) before treating these as a complete workflow.
+The first three commands inspect local firmware. The remaining commands require locally prepared artifacts and a matching device environment. `make-custom` and `full` now produce local candidates using V58 and V12k source boot bundles. No stock 18.7.12 to 26.0.1 installation has been verified with this repository. See [source and log audit](END_TO_END_AUDIT.md) for the evidence and remaining limits.
 
 ```sh
 ./xr26.sh env
