@@ -1,6 +1,7 @@
 import argparse
 import logging
 import shlex
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -139,15 +140,34 @@ def runtime_sources() -> Path:
 
 
 def ssh_public_key_path(config: dict, private_key: Path | None) -> Path | None:
-    candidates = []
+    explicit = []
     if private_key:
-        candidates.extend((private_key.with_name(private_key.name + ".pub"),
-                           private_key.with_suffix(private_key.suffix + ".pub")))
+        explicit.extend((private_key.with_name(private_key.name + ".pub"),
+                         private_key.with_suffix(private_key.suffix + ".pub")))
+        existing = next((path.expanduser().resolve() for path in explicit if path.is_file()), None)
+        if existing:
+            return existing
+        if private_key.expanduser().is_file() and config.get("workspace"):
+            destination = Path(config["workspace"]) / "xr26-inspector/private/ssh-authorized_key.pub"
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                result = subprocess.run(["ssh-keygen", "-y", "-f", str(private_key.expanduser())],
+                                        check=True, capture_output=True, text=True, timeout=15)
+                public = result.stdout.strip()
+                if public and "\n" not in public:
+                    destination.write_text(public + "\n")
+                    destination.chmod(0o644)
+                    return destination
+            except (OSError, subprocess.SubprocessError):
+                pass
+    candidates = []
     if config.get("workspace"):
         candidates.append(Path(config["workspace"]) / "private/control_ssh_rsa.pub")
-        candidates.append(firmware_folder(config) / "work/ram-tests/private/control_ssh_rsa.pub")
+        if config.get("xr"):
+            candidates.append(firmware_folder(config) / "work/ram-tests/private/control_ssh_rsa.pub")
     candidates.extend((Path.home() / ".ssh/id_ed25519.pub", Path.home() / ".ssh/id_rsa.pub"))
-    return next((path.expanduser().resolve() for path in candidates if path.is_file()), None)
+    existing = next((path.expanduser().resolve() for path in candidates if path.is_file()), None)
+    return existing
 
 
 def main(argv=None):
