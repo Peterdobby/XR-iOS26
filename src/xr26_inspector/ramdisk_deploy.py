@@ -1,0 +1,225 @@
+"""Maintenance SSH Ramdisk boot & verified disk deployment (mtree + ControlMaster)."""
+from __future__ import annotations
+
+import json
+import hashlib
+import subprocess
+import time
+from pathlib import Path
+
+DEFAULT_RAMDISK_BOOT = Path("/Volumes/iOSProjects/XR-iOS26/artifacts/ram-tests/xr26-role-maintenance-v12k/boot.sh")
+DEFAULT_SSH_KEY = Path("/Volumes/iOSProjects/XR-iOS26/work/ram-tests/private/control_ssh_rsa")
+DEFAULT_TCCD_DIR = Path("/Volumes/iOSProjects/XR-iOS26/work/tccd-debug")
+CTL_PATH = "/tmp/ssh_xr26_tool_%r@%h:%p"
+
+
+def build_ssh_opts(key: Path, port: int = 2223) -> list[str]:
+    return [
+        "-F", "/dev/null", "-T",
+        "-c", "aes128-ctr", "-o", "Compression=no",
+        "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+        "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+        "-o", "ConnectTimeout=10",
+        "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa",
+        "-o", f"ControlPath={CTL_PATH}",
+        "-i", str(key), "-p", str(port), "root@127.0.0.1",
+    ]
+
+
+def boot_ssh_ramdisk(
+    boot_sh: Path = DEFAULT_RAMDISK_BOOT,
+    serial: str | None = None,
+    observe_seconds: int = 45,
+    execute: bool = False,
+) -> int:
+    """Boot the v12k maintenance SSH ramdisk (dry-run unless execute=True)."""
+    if not boot_sh.is_file():
+        raise FileNotFoundError(f"Ramdisk boot script not found: {boot_sh}")
+    cmd = [str(boot_sh)]
+    if execute:
+        cmd.append("--execute")
+        if serial:
+            cmd.extend(["--serial", serial, "--observe-seconds", str(observe_seconds)])
+    return subprocess.run(cmd).returncode
+
+
+def build_mtree_spec(entries: list[tuple[str, int, str]]) -> bytes:
+    """Generate an mtree spec for exact file sizes and modes relative to /mnt9."""
+    tree: dict = {}
+    for rel, sz, mode in entries:
+        parts = rel.split("/")
+        cur = tree
+        for d in parts[:-1]:
+            cur = cur.setdefault(d, {})
+        cur[parts[-1]] = (sz, mode)
+
+    lines = [
+        "/set type=file uid=0 gid=0 mode=0644",
+        ". type=dir uid=0 gid=0 mode=0755",
+    ]
+
+    def emit(node: dict, depth: int) -> None:
+        indent = "  " * depth
+        for name, val in sorted(node.items()):
+            if isinstance(val, dict):
+                lines.append(f"{indent}{name} type=dir uid=0 gid=0 mode=0755")
+                emit(val, depth + 1)
+                lines.append(f"{indent}..")
+            else:
+                sz, mode = val
+                lines.append(f"{indent}{name} size={sz} mode={mode}")
+
+    emit(tree, 1)
+    lines.append("..")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def deploy_fixes(
+    tccd_dir: Path = DEFAULT_TCCD_DIR,
+    ssh_key: Path = DEFAULT_SSH_KEY,
+    port: int = 2223,
+    include_h11_stages: tuple[str, ...] = ("h11_stage", "h11_stage_v59"),
+    dry_run: bool = True,
+) -> dict:
+    """Push patched daemons, runtime dylibs, and staged A12 H11/g11p assets onto disk1s9 via v12k SSH."""
+    binaries: list[tuple[Path, str, str]] = [
+        (tccd_dir / "l8keychain.dylib", "usr/lib/l8keychain.dylib", "0755"),
+        (tccd_dir / "securityd.patched", "usr/libexec/securityd", "0755"),
+        (tccd_dir / "xra1n_coreauth.dylib", "usr/lib/xra1n_coreauth.dylib", "0755"),
+        (tccd_dir / "coreauthd.patched", "System/Library/Frameworks/LocalAuthentication.framework/Support/coreauthd", "0755"),
+        (tccd_dir / "xra1n_poster.dylib", "usr/lib/xra1n_poster.dylib", "0755"),
+        (tccd_dir / "PosterBoard.patched", "Applications/PosterBoard.app/PosterBoard", "0755"),
+        (tccd_dir / "xrcam.dylib", "usr/lib/xrcam.dylib", "0755"),
+        (tccd_dir / "cameracaptured.patched", "usr/libexec/cameracaptured", "0755"),
+    ]
+    present_bins = [(src, rel, mode) for src, rel, mode in binaries if src.is_file()]
+    missing = [str(src) for src, _, _ in binaries if not src.is_file()]
+    problems: list[str] = []
+
+    stage_files: list[tuple[Path, str, str]] = []
+    for stage_name in include_h11_stages:
+        stage_dir = tccd_dir / stage_name
+        manifest_p = stage_dir / "manifest.json"
+        if not manifest_p.is_file():
+            missing.append(str(manifest_p))
+            continue
+        m = json.loads(manifest_p.read_text(encoding="utf8"))
+        records = m.get("files")
+        if not isinstance(records, list) or not records:
+            problems.append(f"资产清单为空或格式错误: {manifest_p}")
+            continue
+        for record in records:
+            if not isinstance(record, list) or len(record) != 3:
+                problems.append(f"资产清单条目格式错误: {manifest_p}")
+                continue
+            rel, expected_size, metadata = record
+            if not isinstance(rel, str) or not isinstance(expected_size, int) or expected_size < 0 or not isinstance(metadata, str):
+                problems.append(f"资产清单条目无效: {record!r}")
+                continue
+            is_hash = len(metadata) == 64 and all(c in "0123456789abcdef" for c in metadata.lower())
+            if metadata not in ("0644", "0755") and not is_hash:
+                problems.append(f"资产校验字段无效: {record!r}")
+                continue
+            mode = "0644" if is_hash else metadata
+            path = Path(rel)
+            if path.is_absolute() or ".." in path.parts or not path.parts or path.parts[0] == ".":
+                problems.append(f"资产路径越界: {rel}")
+                continue
+            fp = stage_dir / path
+            if not fp.is_file():
+                missing.append(str(fp))
+                continue
+            if fp.stat().st_size != expected_size:
+                problems.append(f"资产大小不匹配: {fp}")
+                continue
+            if is_hash:
+                digest = hashlib.sha256()
+                with fp.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(8 * 1024**2), b""):
+                        digest.update(chunk)
+                if digest.hexdigest().lower() != metadata.lower():
+                    problems.append(f"资产 SHA-256 不匹配: {fp}")
+                    continue
+            stage_files.append((fp, rel, mode))
+
+    all_items = present_bins + stage_files
+    targets = [rel for _, rel, _ in all_items]
+    if len(set(targets)) != len(targets):
+        problems.append("多个文件指向同一设备路径")
+    if dry_run:
+        return {
+            "dry_run": True,
+            "binaries_ready": len(present_bins),
+            "stage_assets_ready": len(stage_files),
+            "total_files": len(all_items),
+            "complete": not missing and not problems,
+            "missing": missing,
+            "problems": problems,
+        }
+
+    if missing or problems:
+        raise ValueError("部署输入不完整: " + "; ".join(missing + problems))
+
+    ssh_opts = build_ssh_opts(ssh_key, port)
+
+    def ssh(cmd: str, stdin_bytes: bytes | None = None, check: bool = True) -> str:
+        res = subprocess.run(["ssh"] + ssh_opts + [cmd], input=stdin_bytes, capture_output=True)
+        if check and res.returncode != 0:
+            raise RuntimeError(f"SSH failed ({res.returncode}): {cmd}\n{res.stderr.decode(errors='ignore')}")
+        return res.stdout.decode("utf-8", errors="replace")
+
+    iproxy = subprocess.Popen(["iproxy", "-u", "XR26-RAM-DIAG", f"{port}:22"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    master_started = False
+    try:
+        for _ in range(30):
+            if subprocess.run(["ssh", "-M", "-N", "-f", "-o", "ControlPersist=120"] + ssh_opts,
+                              capture_output=True).returncode == 0:
+                master_started = True
+                break
+            time.sleep(1)
+        if not master_started:
+            raise RuntimeError(f"Timed out waiting for v12k SSH on port {port}")
+
+        ssh(
+            "/bin/mkdir -p /mnt1 /mnt9 /mnt11 2>/dev/null || true; "
+            "(/sbin/mount | /usr/bin/grep -q ' on /mnt1 ' || /sbin/mount_apfs -o ro /dev/disk1s1 /mnt1) && "
+            "(/sbin/mount | /usr/bin/grep -q ' on /mnt9 ' || /sbin/mount_apfs /dev/disk1s9 /mnt9) && "
+            "(/sbin/mount | /usr/bin/grep -q ' on /mnt11 ' || /sbin/mount_apfs /dev/disk1s6 /mnt11)"
+        )
+
+        # Backup cameracaptured once if not backed up
+        ssh("[ -f /mnt9/usr/libexec/cameracaptured.orig ] || /bin/cp /mnt9/usr/libexec/cameracaptured /mnt9/usr/libexec/cameracaptured.orig")
+
+        dirs = sorted({str(Path(rel).parent) for _, rel, _ in all_items})
+        ssh("/bin/mkdir -p " + " ".join(f"'/mnt9/{d}'" for d in dirs))
+
+        mtree_entries: list[tuple[str, int, str]] = []
+        for idx, (src, rel, mode) in enumerate(all_items, 1):
+            data = src.read_bytes()
+            ssh(f"/bin/cat > '/mnt9/{rel}'", stdin_bytes=data)
+            mtree_entries.append((rel, len(data), mode))
+            if idx % 25 == 0 or idx == len(all_items):
+                print(f"  [{idx}/{len(all_items)}] 已推送 {rel}")
+
+        spec = build_mtree_spec(mtree_entries)
+        ssh("/usr/sbin/mtree -U -e -p /mnt9 >/dev/null", stdin_bytes=spec)
+        diff = ssh("/usr/sbin/mtree -e -p /mnt9", stdin_bytes=spec)
+        if diff.strip():
+            raise RuntimeError("mtree 校验失败:\n" + diff)
+
+        ssh(
+            "/usr/local/bin/xr26_fastcopy --umount /mnt1 2>&1 || true; "
+            "/usr/local/bin/xr26_fastcopy --umount /mnt9 2>&1 || true; "
+            "/usr/local/bin/xr26_fastcopy --umount /mnt11 2>&1 || true"
+        )
+        ssh("/sbin/reboot", check=False)
+        return {"dry_run": False, "deployed_files": len(all_items), "mtree_ok": True}
+    finally:
+        if master_started:
+            subprocess.run(["ssh", "-O", "exit"] + ssh_opts, capture_output=True)
+        iproxy.terminate()
+
+
+def run() -> dict:
+    return deploy_fixes(dry_run=True)

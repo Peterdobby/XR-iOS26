@@ -1,0 +1,188 @@
+import argparse
+import logging
+import shlex
+import zipfile
+from pathlib import Path
+
+from . import asset_stage, boot, ramdisk_deploy, runtime_build
+from .config import CONFIG, HOME, TARGETS, save, settings
+from .env_check import check
+from .firmware_audit import audit, discover, inventory
+from .logging_utils import setup
+
+MENU = """
+  iOS 26.0.1 for iPhone XR (N841AP)  ·  Interactive CLI
+  1  环境与磁盘检查 (env)
+  2  配置工作区与三份官方 IPSW (configure)
+  3  Prepare · 校验 IPSW 并编译 4 个 arm64e 兼容库
+  4  Ramdisk · 引导维护 SSH Ramdisk (v12k)
+  5  Install · 写入兼容层与 A12 GPU/ML 资产 (mtree 校验)
+  6  Boot    · 引导已构建/导入的 iOS 26.0.1 启动包
+  7  Adopt   · 导入已有离线校验启动包 (adopt)
+  8  Verify  · 完整校验 SHA-256 + ZIP CRC（支持续跑）
+  9  Build Runtime · 编译 4 个 arm64e 兼容库
+  10 Stage Assets · 从本地 iPad 系统挂载点暂存 A12 数据资产
+  0  退出
+"""
+
+
+def ask_path(title, default=None):
+    value = input(f"{title}" + (f" [{default}]" if default else "") + " > ").strip()
+    if not value:
+        if default:
+            return Path(default).expanduser().resolve()
+        raise ValueError("路径不能为空")
+    if value.startswith(("'", '"')) or "\\ " in value:
+        parts = shlex.split(value)
+        if len(parts) != 1:
+            raise ValueError("每次请选择一个路径")
+        value = parts[0]
+    return Path(value).expanduser().resolve()
+
+
+def ask_yes(prompt: str) -> bool:
+    return input(f"{prompt} [y/N] > ").strip().lower() in ("y", "yes")
+
+
+def configure(config_path, source):
+    try:
+        previous = settings(config_path)
+    except ValueError:
+        previous = {}
+    defaults = {**discover(source), **previous}
+    folder = ask_path("工作目录", defaults.get("workspace", HOME / "workspace"))
+    config = dict(previous)
+    config["workspace"] = str(folder)
+    for key, (name, version, build, _) in TARGETS.items():
+        while True:
+            path = ask_path(f"{name} {version} ({build})", defaults.get(key))
+            try:
+                if not path.is_file() or path.suffix.lower() != ".ipsw":
+                    raise ValueError("请选择本地 .ipsw 文件")
+                if inventory(path)["role"] != key:
+                    raise ValueError("机型不匹配")
+            except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
+                print(f"请重新选择，{exc}")
+                continue
+            config[key] = str(path)
+            break
+    (folder / "xr26-inspector").mkdir(parents=True, exist_ok=True)
+    save(config_path, config)
+    print(f"已保存 {config_path}")
+
+
+def adopt_bundle(config_path: Path, bundle_dir: Path) -> None:
+    boot_sh = boot.validate_bundle(bundle_dir)
+    try:
+        cfg = settings(config_path)
+    except ValueError:
+        cfg = {}
+    cfg["adopted_bundle"] = str(boot_sh.parent)
+    save(config_path, cfg)
+    print(f"已导入并保存启动包: {boot_sh.parent}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
+    parser.add_argument(
+        "action", nargs="?", default="menu",
+        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets"],
+    )
+    parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
+    parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
+    parser.add_argument("--staging-dir", type=Path, help="已制作的兼容组件与资产目录")
+    parser.add_argument("--ssh-key", type=Path, help="维护环境 SSH 私钥")
+    parser.add_argument("--ramdisk-boot", type=Path, help="已制作的维护环境 boot.sh")
+    parser.add_argument("--runtime-source", type=Path, help="四个兼容库源码所在目录")
+    parser.add_argument("--ipad-root", type=Path, help="已挂载的 iPad A12 26.0.1 系统根目录")
+    parser.add_argument("--stage-output", type=Path, help="A12 数据资产暂存目录")
+    parser.add_argument("--force", action="store_true", help="verify 时忽略缓存")
+    parser.add_argument("--execute", action="store_true", help="实际执行设备写入或引导（默认 dry-run）")
+    parser.add_argument("--serial", type=str, default="/dev/cu.usbserial-A507BMX4", help="DCSD 串口设备路径")
+    args = parser.parse_args(argv)
+    sibling = Path.cwd().parent / "XR-iOS26"
+    source = args.source or (sibling if sibling.is_dir() else Path.cwd())
+    menu = args.action == "menu"
+    actions = {
+        "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets",
+    }
+    log = logging.getLogger("xr26")
+    while True:
+        try:
+            action = args.action
+            if menu:
+                print(MENU)
+                choice = input("选择 > ").strip()
+                if choice == "0":
+                    return 0
+                if choice not in actions:
+                    print("请输入 0 至 10")
+                    continue
+                action = actions[choice]
+
+            if action == "configure":
+                configure(CONFIG, source.expanduser())
+            elif action == "env":
+                for key, value in check(Path(settings(CONFIG).get("workspace", HOME))).items():
+                    print(f"{key:14} {value}")
+            elif action == "adopt":
+                target = args.existing_bundle or ask_path("已有启动包目录 (包含 boot.sh)")
+                adopt_bundle(CONFIG, target)
+            elif action == "ramdisk":
+                do_exec = args.execute or (menu and ask_yes("确认设备已进入 pwned DFU 并实际引导 v12k SSH Ramdisk？"))
+                rc = ramdisk_deploy.boot_ssh_ramdisk(boot_sh=args.ramdisk_boot or ramdisk_deploy.DEFAULT_RAMDISK_BOOT,
+                                                    serial=args.serial if do_exec else None, execute=do_exec)
+                print(f"Ramdisk 引导返回码: {rc}")
+            elif action == "install":
+                stage = args.staging_dir or ramdisk_deploy.DEFAULT_TCCD_DIR
+                key = args.ssh_key or ramdisk_deploy.DEFAULT_SSH_KEY
+                preview = ramdisk_deploy.deploy_fixes(tccd_dir=stage, ssh_key=key, dry_run=True)
+                print(f"待写入检查: 二进制/动态库={preview['binaries_ready']}, A12 资产={preview['stage_assets_ready']}, 总计={preview['total_files']} 文件")
+                if not preview["complete"]:
+                    raise ValueError(f"部署输入不完整。缺失 {len(preview['missing'])} 项，其他问题 {len(preview['problems'])} 项。详情: {preview['missing'] + preview['problems']}")
+                do_exec = args.execute or (menu and ask_yes("确认已进入 v12k SSH Ramdisk 并开始写入 disk1s9？"))
+                if do_exec:
+                    res = ramdisk_deploy.deploy_fixes(tccd_dir=stage, ssh_key=key, dry_run=False)
+                    print(f"写入完成: {res}")
+            elif action == "boot":
+                cfg = settings(CONFIG)
+                boot_sh = boot.resolve_boot_script(cfg, args.existing_bundle)
+                print(f"使用启动包: {boot_sh}")
+                do_exec = args.execute or (menu and ask_yes("确认设备已进入 pwned DFU 并实际引导 iOS 26.0.1？"))
+                rc = boot.boot_ios26(boot_sh=boot_sh, serial=args.serial if do_exec else None, execute=do_exec)
+                print(f"启动返回码: {rc}")
+            elif action in ("prepare", "verify", "full", "build-runtime", "stage-assets"):
+                config = settings(CONFIG)
+                if not config and args.source:
+                    discovered = discover(source.expanduser())
+                    if len(discovered) == len(TARGETS):
+                        config = {**discovered, "workspace": str(source.expanduser())}
+                        save(CONFIG, config)
+                if not config:
+                    raise ValueError("请先选择菜单 2 或运行 `./xr26.sh configure`")
+                log = setup(Path(config["workspace"]) / "xr26-inspector")
+                verified = audit(config, log, full=True, force=args.force)
+                if action in ("prepare", "full", "build-runtime"):
+                    source_dir = args.runtime_source or Path(__file__).resolve().parents[2] / "runtime"
+                    built = runtime_build.build_runtime(source_dir,
+                            Path(config["workspace"]) / "xr26-inspector" / "runtime",
+                            ipsw_hashes={key: item["sha256"] for key, item in verified.items()}, force=args.force)
+                    print(f"已编译或复用 {len(built['files'])} 个 arm64e 兼容库。")
+                if action == "stage-assets" or (args.ipad_root and action in ("prepare", "full")):
+                    root = args.ipad_root or ask_path("已挂载的 iPad 系统根目录")
+                    output = args.stage_output or Path(config["workspace"]) / "xr26-inspector" / "h11_stage"
+                    staged = asset_stage.stage_h11_assets(root, output)
+                    print(f"已从 {root} 暂存 {staged['count']} 个 A12 数据资产。请独立核对挂载镜像的 IPSW 来源。")
+                if action == "full":
+                    preview = ramdisk_deploy.deploy_fixes(tccd_dir=args.staging_dir or ramdisk_deploy.DEFAULT_TCCD_DIR, dry_run=True)
+                    print(f"固件校验完成。当前工作区有 {preview['total_files']} 个暂存文件，完整性检查 {'通过' if preview['complete'] else '未通过'}。full 尚未构建系统卷、启动包或执行安装。")
+            if not menu:
+                return 0
+        except (KeyboardInterrupt, EOFError):
+            print("\n已退出，已完成的步骤已保留。")
+            return 130
+        except Exception as exc:
+            log.error("%s — %s", type(exc).__name__, exc)
+            if not menu:
+                return 1

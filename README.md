@@ -1,0 +1,49 @@
+# iOS 26.0.1 for iPhone XR (N841AP)
+
+A local verifier and experimental tethered boot/deployment wrapper for **iOS 26.0.1 (`23A355`)** on
+the **A12 iPhone XR** (`iPhone11,8`, `N841AP`), starting from **iOS 18.7.12 (`22H390`)**.
+It inventories user-supplied IPSWs and can invoke separately prepared local boot and deployment artifacts. An end-to-end install from a stock 18.7.12 device has not been verified.
+
+```sh
+git clone https://github.com/Peterdobby/XR-iOS26-tool.git
+cd XR-iOS26-tool
+./xr26.sh
+```
+
+For three locally downloaded official IPSWs:
+
+```sh
+./xr26.sh full --firmware-dir /path/to/official-ipsws
+```
+
+An already installed iPhone XR can import its verified boot bundle with:
+
+```sh
+./xr26.sh adopt --existing-bundle /path/to/xr26-disk-boot-v58
+./xr26.sh boot --execute
+```
+
+`adopt` now verifies the size and SHA-256 of every file listed in the bundle's `readback.json`. Existing local V58 bundles invoke scripts from a separate project through absolute paths. That dependency must be packaged before this launcher can work on a clean Mac.
+
+See the [complete CLI guide](docs/XR26_FULL_CLI.md) and [validation status](docs/VALIDATION.md)
+for requirements, stage-by-stage use, DFU steps, and current limitations.
+
+## What is included
+
+- `xr26.sh` — top-level interactive launcher (zero third-party Python dependencies)
+- `src/xr26_inspector/` — IPSW audit/CRC/SHA-256 resume and individual Mach-O, TrustCache, asset, ramdisk and boot helpers. The CLI does not assemble those helpers into a fresh build.
+- `runtime/` — four arm64e Objective-C runtime compatibility sources and a text-only AppleKeyStore symbol stub
+
+`./xr26.sh prepare` verifies the three IPSWs and compiles the four runtime libraries into the configured workspace under `xr26-inspector/runtime`. `./xr26.sh build-runtime` performs the same verified compilation step. The build report records source, linker input, toolchain, IPSW and output hashes. Repeated runs reuse matching local outputs. This does not assemble a system image or device boot bundle.
+
+`./xr26.sh stage-assets --ipad-root /path/to/mounted/ipad/system --stage-output /path/to/staging/h11_stage` copies selected A12 data assets and records their hashes. The user must independently verify that the mounted image comes from the selected iPad IPSW. This step does not mount or decrypt an image.
+
+No Apple firmware, signing tickets, or device-bound boot images are included in this repository.
+They remain in your local workspace.
+See [source and third-party notes](THIRD_PARTY.md) for the migrated runtime source provenance.
+
+## Current limits
+
+- Requires a computer-assisted pwned DFU tethered boot after every restart.
+- Built-in CS42L75 speaker/microphone has no driver in the iPad A12 26.0.1 static kernelcache (`codecctl=0`); use Bluetooth or USB/Lightning audio.
+- See [validation status](docs/VALIDATION.md) and [source and log audit](docs/END_TO_END_AUDIT.md) for the evidence and missing steps.

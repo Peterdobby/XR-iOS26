@@ -1,0 +1,66 @@
+"""TrustCache v2 CDHash management and rtsc IM4P packaging."""
+from __future__ import annotations
+
+import hashlib
+import re
+import struct
+import subprocess
+import uuid
+from pathlib import Path
+
+
+def get_cdhash(binary: Path) -> bytes:
+    """Return the 20-byte SHA-256 CDHash of a signed Mach-O binary."""
+    out = subprocess.check_output(["codesign", "-dvvv", str(binary)], stderr=subprocess.STDOUT, text=True)
+    m = re.search(r"^CDHash=([0-9a-fA-F]{40})$", out, re.M)
+    if not m:
+        raise ValueError(f"No CDHash found for {binary}")
+    return bytes.fromhex(m.group(1))
+
+
+def update_trustcache(src_tc: Path, dst_tc: Path, extra_binaries: dict[str, Path]) -> dict:
+    """Merge extra binary CDHashes into a TrustCache v2 file (sorted) and write dst_tc."""
+    raw = src_tc.read_bytes()
+    ver, _, cnt = struct.unpack_from("<I16sI", raw, 0)
+    if ver != 2 or len(raw) != 24 + 24 * cnt:
+        raise ValueError(f"Unexpected TrustCache v2 format in {src_tc}")
+
+    tc_map: dict[bytes, bytes] = {}
+    for i in range(cnt):
+        off = 24 + i * 24
+        tc_map[raw[off:off + 20]] = raw[off + 20:off + 24]
+
+    added: dict[str, str] = {}
+    for name, path in extra_binaries.items():
+        cd = get_cdhash(path)
+        tc_map[cd] = bytes([2, 0, 0, 0])
+        added[name] = cd.hex()
+
+    ordered = sorted(tc_map.keys())
+    new_raw = struct.pack("<I16sI", 2, uuid.uuid4().bytes, len(ordered)) + b"".join(k + tc_map[k] for k in ordered)
+    dst_tc.parent.mkdir(parents=True, exist_ok=True)
+    dst_tc.write_bytes(new_raw)
+    return {
+        "entries": len(ordered),
+        "added": added,
+        "sha256": hashlib.sha256(new_raw).hexdigest(),
+    }
+
+
+def pack_im4p(tc_bin: Path, dst_im4p: Path, version_desc: str, ipsw_bin: str, img4_bin: str) -> None:
+    """Pack TrustCache.bin into an rtsc IM4P and verify exact SHA-256 readback."""
+    subprocess.run(
+        [
+            ipsw_bin, "img4", "im4p", "create", str(tc_bin),
+            "--type", "rtsc", "--version", version_desc,
+            "--output", str(dst_im4p), "--no-color",
+        ],
+        check=True,
+    )
+    verify = dst_im4p.with_suffix(".verify.bin")
+    try:
+        subprocess.run([img4_bin, "-i", str(dst_im4p), "-o", str(verify)], check=True)
+        if hashlib.sha256(verify.read_bytes()).hexdigest() != hashlib.sha256(tc_bin.read_bytes()).hexdigest():
+            raise ValueError("RestoreTrustCache IM4P readback mismatch")
+    finally:
+        verify.unlink(missing_ok=True)

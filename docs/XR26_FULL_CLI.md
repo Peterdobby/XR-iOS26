@@ -1,0 +1,26 @@
+# XR26 Full CLI Guide
+
+## Required official IPSWs (local)
+
+1. `iPhone11,8` — iOS 18.7.12 (`22H390`)
+2. `iPad11,x` (iPad A12) — iPadOS 26.0.1 (`23A355`)
+3. `iPhone12,1` (iPhone 11) — iOS 26.0.1 (`23A355`)
+
+## Stage-by-stage commands
+
+The first three commands inspect local firmware. The remaining commands require separately built artifacts and a matching device environment. This repository's `full` command does not produce those artifacts. No stock 18.7.12 to 26.0.1 installation has been verified. See [source and log audit](END_TO_END_AUDIT.md) before treating these as a complete workflow.
+
+```sh
+./xr26.sh env
+./xr26.sh configure --firmware-dir /path/to/official-ipsws
+./xr26.sh verify
+./xr26.sh ramdisk
+./xr26.sh install
+./xr26.sh boot
+```
+
+The last three commands default to a dry run. `--execute` invokes separate local artifacts and may write to a connected device. The dry run does not establish device compatibility or successful installation.
+
+`install --staging-dir /path/to/prepared/files` checks the eight named components and both asset manifests. Optional `--ssh-key` and `--ramdisk-boot` override the local maintenance paths. These options make an existing prepared workspace selectable, but do not build it from the three IPSWs.
+
+`prepare` compiles the four runtime libraries. If the iPad system image is already mounted, `stage-assets --ipad-root /path/to/mount --stage-output /path/to/staging/h11_stage` copies selected data assets and records hashes. The mount's origin is not automatically tied to the selected IPSW.

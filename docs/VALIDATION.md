@@ -1,0 +1,11 @@
+# Validation Status (iPhone XR / N841AP)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Tethered boot to SpringBoard | ⚠️ V58 unverified | Both V58 `observed-result.json` files record `boot_result: unknown` and `disk_userland: unknown`. Earlier experimental versions have separate userland observations. |
+| Display / Touch / GPU (Metal `g11p`) | ✅ Verified | A12 `H11`/`g11p` assets from iPad A12 26.0.1 |
+| Wallpaper (`PosterBoard`) | ✅ Verified | `xra1n_poster.dylib` removes `NSURLFileProtectionKey` |
+| Wi-Fi Password Persistence | ✅ Verified | `apfs_is_valid_class` + `l8keychain.dylib` |
+| Flashlight & Camera Modes | ✅ Verified | DeviceTree `unique-model=D79AP` + `ISP.img4` + `CMCapture/D79` |
+| Camera Viewfinder & Portrait Stability | 🧪 Ready (V59) | `xrcam.dylib` silent-audio fallback + `AppleDepth` `ARCylon-H11` |
+| Built-in Speaker / Mic | ❌ Not supported | No CS42L75 codec driver in iPad A12 26.0.1 kernelcache; use Bluetooth/USB audio |

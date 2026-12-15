@@ -1,0 +1,107 @@
+import logging
+import json
+import plistlib
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from xr26_inspector import asset_stage, cli, firmware_audit as fw
+from xr26_inspector.config import TARGETS, settings
+
+
+class InspectorTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        for key, (_, version, build, products) in TARGETS.items():
+            with zipfile.ZipFile(self.root / f"{key}.ipsw", "w") as z:
+                z.writestr("BuildManifest.plist", plistlib.dumps(dict(
+                    ProductVersion=version, ProductBuildVersion=build,
+                    SupportedProductTypes=sorted(products))))
+                z.writestr("example", b"sample-data")
+        self.config = dict(fw.discover(self.root), workspace=str(self.root))
+        self.log = logging.getLogger("test")
+
+    def test_menu(self):
+        path = self.root / "settings.json"
+        with patch.object(cli, "CONFIG", path), patch("builtins.input", side_effect=[
+                "2", str(self.root), "", "", "", "8", "0"]), patch("builtins.print"):
+            self.assertEqual(cli.main(["--source", str(self.root)]), 0)
+        self.assertEqual(settings(path), self.config)
+        self.assertTrue((self.root / "xr26-inspector/verified.json").exists())
+
+    def test_wrong_role(self):
+        self.config["xr"] = self.config["ipad"]
+        with self.assertRaises(ValueError):
+            fw.audit(self.config, self.log)
+
+    def test_crc_failure(self):
+        path = Path(self.config["xr"])
+        path.write_bytes(path.read_bytes().replace(b"sample-data", b"broken-data"))
+        with self.assertRaisesRegex(ValueError, "CRC"):
+            fw.audit(self.config, self.log, full=True)
+        self.assertFalse((self.root / "xr26-inspector/verified.json").exists())
+
+    def test_resume(self):
+        with patch.object(zipfile.ZipFile, "testzip", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                fw.audit(self.config, self.log, full=True)
+        with patch.object(fw, "digest", wraps=fw.digest) as digest:
+            fw.audit(self.config, self.log, full=True)
+            self.assertEqual(digest.call_count, 2)
+            fw.audit(self.config, self.log, full=True)
+            self.assertEqual(digest.call_count, 2)
+            with zipfile.ZipFile(self.config["ipad"], "a") as z:
+                z.writestr("new", b"new")
+            fw.audit(self.config, self.log, full=True)
+            self.assertEqual(digest.call_count, 3)
+            fw.audit(self.config, self.log, full=True, force=True)
+            self.assertEqual(digest.call_count, 6)
+
+    def test_deploy_and_boot_dry_run(self):
+        res = cli.ramdisk_deploy.deploy_fixes(tccd_dir=self.root, dry_run=True)
+        self.assertTrue(res["dry_run"])
+        self.assertEqual(res["total_files"], 0)
+        self.assertFalse(res["complete"])
+        with self.assertRaisesRegex(ValueError, "部署输入不完整"):
+            cli.ramdisk_deploy.deploy_fixes(tccd_dir=self.root, dry_run=False)
+        self.assertIsNone(cli.boot.find_latest_boot_script(self.root))
+
+    def test_stage_manifest_missing_file(self):
+        stage = self.root / "h11_stage"
+        stage.mkdir()
+        (stage / "manifest.json").write_text(json.dumps({"files": [["System/missing", 3, "0644"]]}))
+        result = cli.ramdisk_deploy.deploy_fixes(tccd_dir=self.root, include_h11_stages=("h11_stage",))
+        self.assertIn(str(stage / "System/missing"), result["missing"])
+        self.assertFalse(result["complete"])
+
+    def test_boot_bundle_hash_validation(self):
+        bundle = self.root / "boot-bundle"
+        bundle.mkdir()
+        (bundle / "boot.sh").write_text("#!/bin/sh\nexit 0\n")
+        payload = bundle / "KernelCache.im4p"
+        payload.write_bytes(b"original")
+        import hashlib
+        (bundle / "readback.json").write_text(json.dumps({
+            "offline_verified": True,
+            "files": {payload.name: {"bytes": 8, "sha256": hashlib.sha256(b"original").hexdigest()}},
+        }))
+        self.assertEqual(cli.boot.validate_bundle(bundle), bundle / "boot.sh")
+        payload.write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            cli.boot.validate_bundle(bundle)
+
+    def test_asset_stage_excludes_fat_macho_and_records_digest(self):
+        root = self.root / "ipad-root"
+        source = root / "System/Library/ImagingNetworks"
+        source.mkdir(parents=True)
+        (source / "model.H11.bin").write_bytes(b"model-data")
+        (source / "binary.H11").write_bytes(b"\xca\xfe\xba\xbe" + b"\x00" * 64)
+        result = asset_stage.stage_h11_assets(root, self.root / "staged")
+        self.assertEqual(result["count"], 1)
+        manifest = json.loads((self.root / "staged/manifest.json").read_text())
+        self.assertEqual(manifest["files"][0][0], "System/Library/ImagingNetworks/model.H11.bin")
+        self.assertEqual(len(manifest["files"][0][2]), 64)
