@@ -24,6 +24,7 @@ An already installed iPhone XR can import its verified boot bundle with:
 ```
 
 `adopt` now verifies the size and SHA-256 of every file listed in the bundle's `readback.json`. Existing local V58 bundles invoke scripts from a separate project through absolute paths. That dependency must be packaged before this launcher can work on a clean Mac.
+`install` and `full` also check that the signed binaries selected for deployment occur in the chosen boot package's TrustCache v2 payload. The current V58 package lacks the CDHashes of the staged camera pair, so those commands reject that combination.
 
 See the [complete CLI guide](docs/XR26_FULL_CLI.md) and [validation status](docs/VALIDATION.md)
 for requirements, stage-by-stage use, DFU steps, and current limitations.

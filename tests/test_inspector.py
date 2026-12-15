@@ -1,5 +1,6 @@
 import logging
 import json
+import struct
 import plistlib
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import asset_stage, cli, device_check, firmware_audit as fw
+from xr26_inspector import asset_stage, cli, device_check, firmware_audit as fw, trustcache
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -129,3 +130,13 @@ class InspectorTests(unittest.TestCase):
             result = device_check.inspect()
         self.assertFalse(result["ready"])
         self.assertIn("配对记录无效", result["reason"])
+
+    def test_trustcache_detects_missing_signed_binary(self):
+        tc = self.root / "RestoreTrustCache.bin"
+        tc.write_bytes(struct.pack("<I16sI", 2, b"\0" * 16, 1) + b"a" * 20 + b"\x02\0\0\0")
+        with patch.object(trustcache, "get_cdhash", side_effect=[b"a" * 20, b"b" * 20]):
+            missing = trustcache.missing_cdhashes(tc, {"included": self.root / "a", "missing": self.root / "b"})
+        self.assertEqual(missing, ["missing"])
+        tc.write_bytes(b"short")
+        with self.assertRaisesRegex(ValueError, "过短"):
+            trustcache.missing_cdhashes(tc, {})

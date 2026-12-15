@@ -7,6 +7,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from .trustcache import missing_cdhashes
+
 DEFAULT_RAMDISK_BOOT = Path("/Volumes/iOSProjects/XR-iOS26/artifacts/ram-tests/xr26-role-maintenance-v12k/boot.sh")
 DEFAULT_SSH_KEY = Path("/Volumes/iOSProjects/XR-iOS26/work/ram-tests/private/control_ssh_rsa")
 DEFAULT_TCCD_DIR = Path("/Volumes/iOSProjects/XR-iOS26/work/tccd-debug")
@@ -80,6 +82,7 @@ def deploy_fixes(
     port: int = 2223,
     include_h11_stages: tuple[str, ...] = ("h11_stage", "h11_stage_v59"),
     dry_run: bool = True,
+    trustcache_bin: Path | None = None,
 ) -> dict:
     """Push patched daemons, runtime dylibs, and staged A12 H11/g11p assets onto disk1s9 via v12k SSH."""
     binaries: list[tuple[Path, str, str]] = [
@@ -95,6 +98,14 @@ def deploy_fixes(
     present_bins = [(src, rel, mode) for src, rel, mode in binaries if src.is_file()]
     missing = [str(src) for src, _, _ in binaries if not src.is_file()]
     problems: list[str] = []
+    if trustcache_bin is not None:
+        if not trustcache_bin.is_file():
+            missing.append(str(trustcache_bin))
+        elif present_bins:
+            absent = missing_cdhashes(trustcache_bin, {rel: src for src, rel, _ in present_bins})
+            problems.extend(f"启动包 TrustCache 缺少 CDHash: {rel}" for rel in absent)
+    elif not dry_run:
+        problems.append("实际部署必须指定启动包 TrustCache")
 
     stage_files: list[tuple[Path, str, str]] = []
     for stage_name in include_h11_stages:

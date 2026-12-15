@@ -18,6 +18,18 @@ def get_cdhash(binary: Path) -> bytes:
     return bytes.fromhex(m.group(1))
 
 
+def missing_cdhashes(tc_bin: Path, binaries: dict[str, Path]) -> list[str]:
+    """List signed binaries absent from a local TrustCache v2 payload."""
+    raw = tc_bin.read_bytes()
+    if len(raw) < 24:
+        raise ValueError(f"TrustCache 过短: {tc_bin}")
+    version, _, count = struct.unpack_from("<I16sI", raw)
+    if version != 2 or len(raw) != 24 + 24 * count:
+        raise ValueError(f"TrustCache v2 格式错误: {tc_bin}")
+    entries = {raw[24 + 24 * index:44 + 24 * index] for index in range(count)}
+    return [name for name, path in binaries.items() if get_cdhash(path) not in entries]
+
+
 def update_trustcache(src_tc: Path, dst_tc: Path, extra_binaries: dict[str, Path]) -> dict:
     """Merge extra binary CDHashes into a TrustCache v2 file (sorted) and write dst_tc."""
     raw = src_tc.read_bytes()

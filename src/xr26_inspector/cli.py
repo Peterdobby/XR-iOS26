@@ -148,16 +148,20 @@ def main(argv=None):
                 print(f"Ramdisk 引导返回码: {rc}")
             elif action == "install":
                 cfg = settings(CONFIG)
+                boot_sh = boot.resolve_boot_script(cfg, args.existing_bundle)
+                trustcache_bin = boot_sh.parent / "RestoreTrustCache.bin"
                 root = firmware_folder(cfg) if not (args.staging_dir and args.ssh_key) else None
                 stage = args.staging_dir or root / "work/tccd-debug"
                 key = args.ssh_key or root / "work/ram-tests/private/control_ssh_rsa"
-                preview = ramdisk_deploy.deploy_fixes(tccd_dir=stage, ssh_key=key, dry_run=True)
+                preview = ramdisk_deploy.deploy_fixes(tccd_dir=stage, ssh_key=key, dry_run=True,
+                                                      trustcache_bin=trustcache_bin)
                 print(f"待写入检查: 二进制/动态库={preview['binaries_ready']}, A12 资产={preview['stage_assets_ready']}, 总计={preview['total_files']} 文件")
                 if not preview["complete"]:
                     raise ValueError(f"部署输入不完整。缺失 {len(preview['missing'])} 项，其他问题 {len(preview['problems'])} 项。详情: {preview['missing'] + preview['problems']}")
                 do_exec = args.execute or (menu and ask_yes("确认已进入 v12k SSH Ramdisk 并开始写入 disk1s9？"))
                 if do_exec:
-                    res = ramdisk_deploy.deploy_fixes(tccd_dir=stage, ssh_key=key, dry_run=False)
+                    res = ramdisk_deploy.deploy_fixes(tccd_dir=stage, ssh_key=key, dry_run=False,
+                                                      trustcache_bin=trustcache_bin)
                     print(f"写入完成: {res}")
             elif action == "boot":
                 cfg = settings(CONFIG)
@@ -189,8 +193,12 @@ def main(argv=None):
                     staged = asset_stage.stage_h11_assets(root, output)
                     print(f"已从 {root} 暂存 {staged['count']} 个 A12 数据资产。请独立核对挂载镜像的 IPSW 来源。")
                 if action == "full":
-                    preview = ramdisk_deploy.deploy_fixes(tccd_dir=args.staging_dir or firmware_folder(config) / "work/tccd-debug", dry_run=True)
+                    tc = boot.resolve_boot_script(config, args.existing_bundle).parent / "RestoreTrustCache.bin"
+                    preview = ramdisk_deploy.deploy_fixes(tccd_dir=args.staging_dir or firmware_folder(config) / "work/tccd-debug",
+                                                          trustcache_bin=tc, dry_run=True)
                     print(f"固件校验完成。当前工作区有 {preview['total_files']} 个暂存文件，完整性检查 {'通过' if preview['complete'] else '未通过'}。full 尚未构建系统卷、启动包或执行安装。")
+                    if not preview["complete"]:
+                        raise ValueError("暂存文件与启动包不匹配: " + "; ".join(preview["missing"] + preview["problems"]))
             if not menu:
                 return 0
         except (KeyboardInterrupt, EOFError):

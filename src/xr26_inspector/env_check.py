@@ -20,7 +20,7 @@ def check(folder: Path) -> dict:
     while not folder.exists() and folder != folder.parent:
         folder = folder.parent
     tools = {name: _which(name) for name in
-             "xcodebuild clang codesign ldid ipsw img4 irecovery iproxy ssh".split()}
+             "xcodebuild clang codesign ldid ipsw img4 irecovery iproxy ssh idevice_id ideviceinfo".split()}
     sdk = "未发现"
     if platform.system() == "Darwin" and shutil.which("xcrun"):
         try:
