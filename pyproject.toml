@@ -16,3 +16,6 @@ xr26-inspector = "xr26_inspector.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["xr26_inspector*"]
+
+[tool.setuptools.package-data]
+xr26_inspector = ["runtime/*.m", "runtime/*.tbd"]

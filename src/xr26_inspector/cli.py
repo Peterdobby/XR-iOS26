@@ -110,6 +110,11 @@ def built_binary_sources(config: dict) -> dict[str, Path]:
     return result
 
 
+def runtime_sources() -> Path:
+    checkout = Path(__file__).resolve().parents[2] / "runtime"
+    return checkout if checkout.is_dir() else Path(__file__).resolve().parent / "runtime"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
@@ -283,7 +288,7 @@ def main(argv=None):
                     extracted = image_extract.extract_image(args.image, config, output, local_ipsw, force=args.force)
                     print(f"镜像已提取并与 IPSW 清单校验: {extracted['image']}，复用={extracted['reused']}")
                 if action in ("prepare", "full", "build-runtime", "prepare-offline"):
-                    source_dir = args.runtime_source or Path(__file__).resolve().parents[2] / "runtime"
+                    source_dir = args.runtime_source or runtime_sources()
                     built = runtime_build.build_runtime(source_dir,
                             Path(config["workspace"]) / "xr26-inspector" / "runtime",
                             ipsw_hashes={key: item["sha256"] for key, item in verified.items()}, force=args.force)

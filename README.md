@@ -41,6 +41,8 @@ for requirements, stage-by-stage use, DFU steps, and current limitations.
 - `src/xr26_inspector/` — IPSW audit/CRC/SHA-256 resume and individual Mach-O, TrustCache, asset, ramdisk and boot helpers. The CLI does not assemble those helpers into a fresh build.
 - `runtime/` — four arm64e Objective-C runtime compatibility sources and a text-only AppleKeyStore symbol stub
 
+The same runtime source files are included as package data for wheel installs. A test checks that the top-level and packaged copies remain byte-identical. An offline wheel build and isolated virtual-environment install were exercised locally, including the `xr26-inspector` entry point and packaged runtime lookup.
+
 `./xr26.sh prepare` verifies the three IPSWs and compiles the four runtime libraries into the configured workspace under `xr26-inspector/runtime`. `./xr26.sh build-runtime` performs the same verified compilation step. The build report records source, linker input, toolchain, IPSW and output hashes. Repeated runs reuse matching local outputs. This does not assemble a system image or device boot bundle.
 
 `./xr26.sh build-components --components-source /path/to/four/originals` weak-links and re-signs four locally supplied `.orig` system components. It checks their signing identifiers and preserved entitlements, then writes a build report. The operator must verify each original's provenance from the selected firmware. These newly signed files have new CDHashes.

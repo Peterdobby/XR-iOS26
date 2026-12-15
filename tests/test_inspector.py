@@ -387,3 +387,9 @@ class InspectorTests(unittest.TestCase):
         self.assertFalse(result["volume_roles_verified"])
         volumes["Data"] = "/dev/disk1s12"
         self.assertFalse(volume_check.assess(volumes, 'N841')["layout_valid"])
+
+    def test_packaged_runtime_sources_match_repository(self):
+        repo = Path(__file__).resolve().parents[1]
+        package = repo / "src/xr26_inspector/runtime"
+        for source in (repo / "runtime").iterdir():
+            self.assertEqual(source.read_bytes(), (package / source.name).read_bytes())
