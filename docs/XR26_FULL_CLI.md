@@ -43,13 +43,15 @@ When all three IPSWs share a directory, the CLI looks for `work/tccd-debug`, `wo
 
 `prepare-offline --image-path /path/to/decrypted/ipad-os.dmg` performs the local runtime, component and asset build in sequence. If `--image-path` is omitted, it first extracts the iPad OS image from the configured IPSW. It mounts read-only, checks the backing image against the manifest, and detaches mounts it creates. It leaves boot-package construction and device installation unfinished.
 
+`make-custom --img4-tool /path/to/img4 --ticket /path/to/ticket.im4m --maintenance-ticket /path/to/ticket.im4m` is the complete source build. It extracts the selected IPSW boot inputs, reconstructs both kernels and DeviceTrees, builds the SSH maintenance ramdisk, creates both TrustCaches, and verifies the ticketed disk and maintenance containers. Use `--fetch-ticket --tsschecker /path/to/tsschecker` instead of supplying a ticket when the XR is in pwned DFU. The result is ready for the guarded `flash` and `boot` dry-runs.
+
 With a configured existing boot bundle, add `--img4-tool /path/to/img4` to prepare a separate TrustCache candidate for the new binaries. `install --use-built` selects these new binaries and staged assets, then checks their CDHashes against the actual boot bundle. The candidate alone does not satisfy this check.
 
-`boot-candidate` assembles the validated V58 raw payload files with the new TrustCache into a local draft. It deliberately excludes ticketed images and the launcher, so it cannot be passed to `boot` or `install` as a finished package.
+`boot-candidate` is retained for importing a historical V58-style source bundle. The normal source build creates `source-disk-bundle` and `boot-candidate-v59` directly from the selected IPSWs.
 
 `finalize-candidate --ticket /path/to/ticket.im4m --img4-tool /path/to/img4` rewraps changed payloads and verifies all nine containers. It accepts the source package ticket by default. Add `--fresh-ticket` to replace the ticket in unchanged containers as well, after validating the new ticket targets the same XR. The candidate still needs a current nonce check at boot time.
 
-`boot-disk-candidate` verifies the ticketed draft offline. `--execute --loader /path/to/usbliter8ctl --irecovery-tool /path/to/irecovery` is guarded by device identity, pwned DFU and nonce checks before RAM upload. It uses the recorded V58 sequence including ISP and SEP. The execute branch remains untested and does not claim an iOS 26 boot from upload completion alone.
+`boot-disk-candidate` verifies the source-derived ticketed draft offline. `--execute --loader /path/to/usbliter8ctl --irecovery-tool /path/to/irecovery` is guarded by device identity, pwned DFU and nonce checks before RAM upload. The execute branch remains untested and does not claim an iOS 26 boot from upload completion alone.
 
 `fetch-ticket --tsschecker /path/to/tsschecker` requires an XR in usbliter8-pwned DFU. It selects the `n841ap` erase identity from the local XR IPSW, sends the current ECID/ApNonce/SepNonce to Apple's TSS service, and accepts only one ticket whose DER fields match that device and nonce. `make-custom --fetch-ticket` can use this ticket at build time. `flash --execute --fetch-ticket` refreshes the maintenance candidate immediately before RAM upload and optionally refreshes the disk candidate after the user re-enters DFU. The old ICH reference's bundled A12 IM4M is tied to a different board/ECID and is not used here.
 
@@ -67,9 +69,7 @@ After the maintenance environment is reachable, `volume-check` reads device iden
 
 `plan-data-role --live-role` reads the current APFS checkpoint and stores byte-exact backups through the maintenance ramdisk's SSH block helper. It still performs no role write. This branch requires live-device validation.
 
-`build-role-helper` compiles the hash-guarded arm64 helper. `maintenance-candidate --img4-tool /path/to/img4` embeds it in a separate V12k-derived ramdisk draft and adds both CodeDirectory hashes to TrustCache v1. This draft has neither a ticket nor a boot script and cannot yet replace the live V12k maintenance environment.
-
-`finalize-maintenance --ticket /path/to/source-ticket.im4m --img4-tool /path/to/img4` reuses the source V12k ticket to verify all eight containers, rewrapping the changed ramdisk and TrustCache payloads. It does not verify the current device nonce or produce a launchable script.
+`build-role-helper` compiles the hash-guarded arm64 helper. The complete source build embeds it in the maintenance ramdisk and adds its CodeDirectory hashes to TrustCache v1. The legacy `maintenance-candidate` and `finalize-maintenance` commands remain available for historical V12k bundles.
 
 `boot-maintenance-candidate` performs an offline hash and ticket-metadata check. `--execute --loader /path/to/usbliter8ctl --irecovery-tool /path/to/irecovery` additionally requires a single matching pwned-DFU XR and an ApNonce matching the saved ticket before RAM upload. It has dry-run and parser tests but no live boot record.
 
