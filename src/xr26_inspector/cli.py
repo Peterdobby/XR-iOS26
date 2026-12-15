@@ -4,7 +4,7 @@ import shlex
 import zipfile
 from pathlib import Path
 
-from . import apfs_role, asset_stage, boot, boot_candidate, components_build, device_check, image_extract, image_mount, ramdisk_deploy, role_helper_build, role_plan, runtime_build, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
+from . import apfs_role, asset_stage, boot, boot_candidate, components_build, device_check, image_extract, image_mount, maintenance_candidate, ramdisk_deploy, role_helper_build, role_plan, runtime_build, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
 from .config import CONFIG, HOME, TARGETS, firmware_folder, load, save, settings
 from .env_check import check
 from .env_check import _which
@@ -37,6 +37,8 @@ MENU = """
   21 APFS Role Audit · 只读解析保存的卷超级块
   22 Plan Data Role · 从本地备份生成离线角色变更计划
   23 Build Role Helper · 编译带哈希守卫的维护工具
+  24 Maintenance Candidate · 组装含新角色工具的维护候选包
+  25 Finalize Maintenance · 用同一设备票据封装维护候选容器
   0  退出
 """
 
@@ -123,7 +125,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit", "plan-data-role", "build-role-helper"],
+        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit", "plan-data-role", "build-role-helper", "maintenance-candidate", "finalize-maintenance"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
     parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
@@ -149,6 +151,7 @@ def main(argv=None):
     parser.add_argument("--xr26-data-block", type=Path, help="XR26-Data 卷 4 KiB 超级块本地备份")
     parser.add_argument("--live-role", action="store_true", help="plan-data-role 通过维护 SSH 只读扫描实时 APFS 块")
     parser.add_argument("--device-source", type=Path, help="维护工具 C 源码与 entitlements 所在目录")
+    parser.add_argument("--maintenance-bundle", type=Path, help="已有维护 ramdisk 包目录")
     parser.add_argument("--apfs-raw", action="store_true", help="volume-check 时通过维护环境原始块读取卷角色")
     parser.add_argument("--use-built", action="store_true", help="trustcache 使用本工具新构建的八个组件")
     parser.add_argument("--force", action="store_true", help="verify 时忽略缓存")
@@ -160,7 +163,7 @@ def main(argv=None):
     menu = args.action == "menu"
     actions = {
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes", "21": "apfs-role-audit", "22": "plan-data-role", "23": "build-role-helper",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes", "21": "apfs-role-audit", "22": "plan-data-role", "23": "build-role-helper", "24": "maintenance-candidate", "25": "finalize-maintenance",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -172,7 +175,7 @@ def main(argv=None):
                 if choice == "0":
                     return 0
                 if choice not in actions:
-                    print("请输入 0 至 23")
+                    print("请输入 0 至 25")
                     continue
                 action = actions[choice]
 
@@ -277,6 +280,31 @@ def main(argv=None):
                 result = role_helper_build.build_helper(args.device_source or role_helper_build.default_sources(),
                     Path(cfg["workspace"]) / "xr26-inspector" / "role-helper", force=args.force)
                 print(f"维护工具已编译或复用，arm64={result['arch']}，复用={result['reused']}。尚未装入 ramdisk。")
+            elif action == "maintenance-candidate":
+                cfg = settings(CONFIG)
+                root = Path(cfg["workspace"]) / "xr26-inspector"
+                helper = root / "role-helper/xr26_roleblock"
+                built = load(root / "role-helper/build.json")
+                if not helper.is_file() or built.get("sha256") != sha256(helper):
+                    raise ValueError("维护工具与构建报告不匹配，请先运行 build-role-helper")
+                source_bundle = args.maintenance_bundle or firmware_folder(cfg) / "artifacts/ram-tests/xr26-role-maintenance-v12k"
+                ipsw_tool = args.ipsw_tool or Path(_which("ipsw"))
+                if not ipsw_tool.is_file():
+                    ipsw_tool = firmware_folder(cfg) / "work/tools/ipsw/ipsw"
+                img4_tool = args.img4_tool or Path(_which("img4"))
+                result = maintenance_candidate.build_candidate(source_bundle, helper,
+                    root / "maintenance-candidate-v12l", ipsw_tool, img4_tool)
+                print(f"维护候选包已离线校验 {len(result['files'])} 个文件，复用={result['reused']}。仍未封票据或引导。")
+            elif action == "finalize-maintenance":
+                if not args.ticket:
+                    raise ValueError("需要 --ticket 指定与源维护包相同的本地 IM4M")
+                cfg = settings(CONFIG)
+                root = Path(cfg["workspace"]) / "xr26-inspector"
+                source_bundle = args.maintenance_bundle or firmware_folder(cfg) / "artifacts/ram-tests/xr26-role-maintenance-v12k"
+                img4_tool = args.img4_tool or Path(_which("img4"))
+                result = ticketed_candidate.finalize_same_ticket(source_bundle,
+                    root / "maintenance-candidate-v12l", args.ticket, img4_tool)
+                print(f"维护候选已离线核对 {len(result['files'])} 个票据容器。当前 nonce 未验证，仍不可引导。")
             elif action == "adopt":
                 target = args.existing_bundle or ask_path("已有启动包目录 (包含 boot.sh)")
                 adopt_bundle(CONFIG, target)

@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import apfs_container, apfs_role, asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, role_plan, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
+from xr26_inspector import apfs_container, apfs_role, asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, role_plan, system_deploy, system_plan, ticketed_candidate, trustcache, trustcache_v1, volume_check
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -534,6 +534,19 @@ class InspectorTests(unittest.TestCase):
         self.assertFalse(result["device_write_performed"])
         with self.assertRaisesRegex(ValueError, "原生 Data"):
             role_plan.plan_native_data(xr26, native)
+
+    def test_maintenance_trustcache_v1_adds_both_cdhash_types(self):
+        source = self.root / "source-v1.bin"
+        source.write_bytes(struct.pack("<I16sI", 1, b"\0" * 16, 0))
+        helper = self.root / "helper"
+        helper.write_bytes(b"signed")
+        output = self.root / "out-v1.bin"
+        candidate_lines = "CandidateCDHash sha1=" + "a" * 40 + "\nCandidateCDHash sha256=" + "b" * 40 + "\n"
+        with patch.object(trustcache_v1.subprocess, "check_output", return_value=candidate_lines):
+            result = trustcache_v1.update_v1(source, output, {"helper": helper})
+        self.assertEqual(result["entries"], 2)
+        self.assertEqual(len(result["added"]["helper"]), 2)
+        self.assertEqual(output.stat().st_size, 24 + 2 * 22)
 
     def test_live_role_plan_saves_current_blocks_without_writes(self):
         def block(name, role, flags):

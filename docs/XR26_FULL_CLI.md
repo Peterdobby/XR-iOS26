@@ -53,6 +53,10 @@ After the maintenance environment is reachable, `volume-check` reads device iden
 
 `plan-data-role --live-role` reads the current APFS checkpoint and stores byte-exact backups through the maintenance ramdisk's SSH block helper. It still performs no role write. This branch requires live-device validation.
 
+`build-role-helper` compiles the hash-guarded arm64 helper. `maintenance-candidate --img4-tool /path/to/img4` embeds it in a separate V12k-derived ramdisk draft and adds both CodeDirectory hashes to TrustCache v1. This draft has neither a ticket nor a boot script and cannot yet replace the live V12k maintenance environment.
+
+`finalize-maintenance --ticket /path/to/source-ticket.im4m --img4-tool /path/to/img4` reuses the source V12k ticket to verify all eight containers, rewrapping the changed ramdisk and TrustCache payloads. It does not verify the current device nonce or produce a launchable script.
+
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.
