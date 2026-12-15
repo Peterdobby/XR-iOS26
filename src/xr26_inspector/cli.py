@@ -4,9 +4,10 @@ import shlex
 import zipfile
 from pathlib import Path
 
-from . import asset_stage, boot, device_check, ramdisk_deploy, runtime_build
+from . import asset_stage, boot, device_check, ramdisk_deploy, runtime_build, trustcache
 from .config import CONFIG, HOME, TARGETS, firmware_folder, save, settings
 from .env_check import check
+from .env_check import _which
 from .firmware_audit import audit, discover, inventory
 from .logging_utils import setup
 
@@ -23,6 +24,7 @@ MENU = """
   9  Build Runtime · 编译 4 个 arm64e 兼容库
   10 Stage Assets · 从本地 iPad 系统挂载点暂存 A12 数据资产
   11 Device · 只读确认当前设备为 XR 18.7.12 (22H390)
+  12 TrustCache · 离线生成包含暂存组件的候选缓存
   0  退出
 """
 
@@ -87,7 +89,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device"],
+        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
     parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
@@ -97,6 +99,8 @@ def main(argv=None):
     parser.add_argument("--runtime-source", type=Path, help="四个兼容库源码所在目录")
     parser.add_argument("--ipad-root", type=Path, help="已挂载的 iPad A12 26.0.1 系统根目录")
     parser.add_argument("--stage-output", type=Path, help="A12 数据资产暂存目录")
+    parser.add_argument("--ipsw-tool", type=Path, help="本地 ipsw 可执行文件")
+    parser.add_argument("--img4-tool", type=Path, help="本地 img4 可执行文件")
     parser.add_argument("--force", action="store_true", help="verify 时忽略缓存")
     parser.add_argument("--execute", action="store_true", help="实际执行设备写入或引导（默认 dry-run）")
     parser.add_argument("--serial", type=str, default="/dev/cu.usbserial-A507BMX4", help="DCSD 串口设备路径")
@@ -106,7 +110,7 @@ def main(argv=None):
     menu = args.action == "menu"
     actions = {
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -118,7 +122,7 @@ def main(argv=None):
                 if choice == "0":
                     return 0
                 if choice not in actions:
-                    print("请输入 0 至 11")
+                    print("请输入 0 至 12")
                     continue
                 action = actions[choice]
 
@@ -136,6 +140,20 @@ def main(argv=None):
                     print(f"{key:14} {value}")
                 if not result["ready"]:
                     raise ValueError(result["reason"])
+            elif action == "trustcache":
+                cfg = settings(CONFIG)
+                bundle = boot.resolve_boot_script(cfg, args.existing_bundle).parent
+                stage = args.staging_dir or firmware_folder(cfg) / "work/tccd-debug"
+                ipsw_path = args.ipsw_tool or Path(_which("ipsw"))
+                img4_path = args.img4_tool or Path(_which("img4"))
+                names = ("l8keychain.dylib", "securityd.patched", "xra1n_coreauth.dylib",
+                         "coreauthd.patched", "xra1n_poster.dylib", "PosterBoard.patched",
+                         "xrcam.dylib", "cameracaptured.patched")
+                result = trustcache.build_candidate(bundle / "RestoreTrustCache.bin",
+                    {name: stage / name for name in names},
+                    Path(cfg["workspace"]) / "xr26-inspector" / "trustcache-candidate",
+                    ipsw_path, img4_path, force=args.force)
+                print(f"候选 TrustCache 已校验，新增 {len(result['added'])} 项，复用={result['reused']}。尚未生成启动包。")
             elif action == "adopt":
                 target = args.existing_bundle or ask_path("已有启动包目录 (包含 boot.sh)")
                 adopt_bundle(CONFIG, target)

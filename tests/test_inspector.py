@@ -140,3 +140,21 @@ class InspectorTests(unittest.TestCase):
         tc.write_bytes(b"short")
         with self.assertRaisesRegex(ValueError, "过短"):
             trustcache.missing_cdhashes(tc, {})
+
+    def test_trustcache_candidate_is_reusable(self):
+        source = self.root / "source.bin"
+        source.write_bytes(struct.pack("<I16sI", 2, b"\0" * 16, 0))
+        binary = self.root / "camera.dylib"
+        binary.write_bytes(b"signed-test")
+        ipsw = self.root / "ipsw"
+        img4 = self.root / "img4"
+        ipsw.write_bytes(b"ipsw-tool")
+        img4.write_bytes(b"img4-tool")
+        def package(tc, out, *_):
+            out.write_bytes(tc.read_bytes())
+        with patch.object(trustcache, "get_cdhash", return_value=b"c" * 20), patch.object(trustcache, "pack_im4p", side_effect=package) as pack:
+            first = trustcache.build_candidate(source, {"camera": binary}, self.root / "candidate", ipsw, img4)
+            second = trustcache.build_candidate(source, {"camera": binary}, self.root / "candidate", ipsw, img4)
+        self.assertFalse(first["reused"])
+        self.assertTrue(second["reused"])
+        self.assertEqual(pack.call_count, 1)

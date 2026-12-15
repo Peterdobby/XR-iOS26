@@ -27,3 +27,5 @@ The last three commands default to a dry run. `--execute` invokes separate local
 When all three IPSWs share a directory, the CLI looks for `work/tccd-debug`, `work/ram-tests/private/control_ssh_rsa`, and `artifacts/ram-tests/xr26-role-maintenance-v12k/boot.sh` beneath it. For other layouts, supply the explicit path options.
 
 `prepare` compiles the four runtime libraries. If the iPad system image is already mounted, `stage-assets --ipad-root /path/to/mount --stage-output /path/to/staging/h11_stage` copies selected data assets and records hashes. The mount's origin is not automatically tied to the selected IPSW.
+
+`trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.

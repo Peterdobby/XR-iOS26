@@ -8,6 +8,8 @@ import subprocess
 import uuid
 from pathlib import Path
 
+from .config import load, save
+
 
 def get_cdhash(binary: Path) -> bytes:
     """Return the 20-byte SHA-256 CDHash of a signed Mach-O binary."""
@@ -76,3 +78,40 @@ def pack_im4p(tc_bin: Path, dst_im4p: Path, version_desc: str, ipsw_bin: str, im
             raise ValueError("RestoreTrustCache IM4P readback mismatch")
     finally:
         verify.unlink(missing_ok=True)
+
+
+def build_candidate(source_tc: Path, binaries: dict[str, Path], output_dir: Path,
+                    ipsw_tool: Path, img4_tool: Path, *, force: bool = False) -> dict:
+    """Build a local offline TrustCache candidate without changing a boot bundle."""
+    for path in (source_tc, ipsw_tool, img4_tool, *binaries.values()):
+        if not path.is_file():
+            raise FileNotFoundError(path)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    def digest(path: Path) -> str:
+        h = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(8 * 1024**2), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    inputs = {str(path.resolve()): digest(path) for path in (source_tc, ipsw_tool, img4_tool, *binaries.values())}
+    report_path = output_dir / "candidate.json"
+    tc_out = output_dir / "RestoreTrustCache.bin"
+    im4p_out = output_dir / "RestoreTrustCache.im4p"
+    old = load(report_path) if not force else {}
+    if (old.get("inputs") == inputs and tc_out.is_file() and im4p_out.is_file()
+            and old.get("sha256") == {"bin": digest(tc_out), "im4p": digest(im4p_out)}
+            and not missing_cdhashes(tc_out, binaries)):
+        return {**old, "reused": True}
+    absent = missing_cdhashes(source_tc, binaries)
+    extra = {name: binaries[name] for name in absent}
+    updated = update_trustcache(source_tc, tc_out, extra)
+    if missing_cdhashes(tc_out, binaries):
+        raise ValueError("生成后的 TrustCache 仍缺少组件")
+    pack_im4p(tc_out, im4p_out, "2", str(ipsw_tool), str(img4_tool))
+    report = {"source_bundle_trustcache": str(source_tc), "inputs": inputs,
+              "added": updated["added"], "entry_count": updated["entries"],
+              "sha256": {"bin": digest(tc_out), "im4p": digest(im4p_out)},
+              "offline_payload_verified": True,
+              "boot_package_created": False, "device_tested": False}
+    save(report_path, report)
+    return {**report, "reused": False}
