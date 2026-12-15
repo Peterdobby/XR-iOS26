@@ -43,7 +43,8 @@ def _validate(candidate: Path, sequence: tuple[tuple[str, str], ...]) -> dict:
     signed = load(candidate / "ticketed/packaging.json")
     if draft.get("boot_package_created") is not False or draft.get("offline_payload_verified") is not True:
         raise ValueError("维护候选载荷报告无效")
-    if signed.get("final_containers_offline_verified") is not True or signed.get("same_ticket_as_source") is not True:
+    if (signed.get("final_containers_offline_verified") is not True
+            or not (signed.get("same_ticket_as_source") is True or signed.get("ticket_meta_validated") is True)):
         raise ValueError("维护候选票据容器报告无效")
     if (candidate / "boot.sh").exists():
         raise ValueError("候选目录含未审核的 boot.sh")

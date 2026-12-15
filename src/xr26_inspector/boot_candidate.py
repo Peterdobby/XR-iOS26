@@ -35,7 +35,7 @@ def create_candidate(source_bundle: Path, tc_candidate: Path, output_dir: Path,
     if missing_cdhashes(replacements["RestoreTrustCache.bin"], binaries):
         raise ValueError("候选 TrustCache 缺少本次构建的二进制")
     if output_dir.exists():
-        allowed = set(source["files"]) | {"candidate.json"}
+        allowed = set(source["files"]) | {"candidate.json", "ticketed"}
         unexpected = {path.name for path in output_dir.iterdir()} - allowed
         if unexpected:
             raise ValueError(f"候选目录含意外文件，无法保证不可引导状态: {sorted(unexpected)}")

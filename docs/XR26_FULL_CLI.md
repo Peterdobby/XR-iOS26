@@ -1,5 +1,11 @@
 # XR26 Full CLI Guide
 
+## Main commands
+
+`make-custom --firmware-dir /path/to/official-ipsws --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds all currently implemented local artifacts. It also requires a local V58 disk boot source bundle, a V12k maintenance source bundle and matching device tickets. These can be selected with `--existing-bundle`, `--maintenance-bundle`, `--ticket` and `--maintenance-ticket`. The tool automatically finds them in the configured local research workspace when present. With `--fresh-ticket`, the finalization commands can rewrap all containers for a new ticket from the same XR. No proprietary firmware or ticket is stored in Git.
+
+`flash` verifies the offline candidates, three system images, eight signed binaries, 210 staged assets and the deployment TrustCache without connecting to the device. `flash --execute --loader /path/to/usbliter8ctl` sequences maintenance RAM upload, three XR26 volumes, Data population, Preboot, Data role changes and final compatibility file deployment. The device reboots at the end. A further pwned DFU and `boot-disk-candidate --execute` are required for tethered iOS 26 boot. Add `--boot-after-install` to perform that last upload after an interactive DFU prompt. This execute path has simulated tests only. A current matching device ticket is required at each RAM boot.
+
 ## Required official IPSWs (local)
 
 1. `iPhone11,8` — iOS 18.7.12 (`22H390`)
@@ -37,7 +43,7 @@ With a configured existing boot bundle, add `--img4-tool /path/to/img4` to prepa
 
 `boot-candidate` assembles the validated V58 raw payload files with the new TrustCache into a local draft. It deliberately excludes ticketed images and the launcher, so it cannot be passed to `boot` or `install` as a finished package.
 
-`finalize-candidate --ticket /path/to/existing-ticket.im4m --img4-tool /path/to/img4` rewraps the changed TrustCache and checks that all nine containers carry the same ticket. It only accepts the source package's existing ticket. The current device nonce and actual boot remain unverified, and the candidate still has no launcher.
+`finalize-candidate --ticket /path/to/ticket.im4m --img4-tool /path/to/img4` rewraps changed payloads and verifies all nine containers. It accepts the source package ticket by default. Add `--fresh-ticket` to replace the ticket in unchanged containers as well, after validating the new ticket targets the same XR. The candidate still needs a current nonce check at boot time.
 
 `boot-disk-candidate` verifies the ticketed draft offline. `--execute --loader /path/to/usbliter8ctl --irecovery-tool /path/to/irecovery` is guarded by device identity, pwned DFU and nonce checks before RAM upload. It uses the recorded V58 sequence including ISP and SEP. The execute branch remains untested and does not claim an iOS 26 boot from upload completion alone.
 

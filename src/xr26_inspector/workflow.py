@@ -1,0 +1,174 @@
+"""High-level local make-custom orchestration over user-supplied firmware."""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from . import (asset_stage, boot, boot_candidate, components_build, image_extract,
+               image_mount, maintenance_candidate, preboot_prepare, ramdisk_deploy,
+               role_apply, role_helper_build, runtime_build, system_deploy,
+               system_plan, ticketed_candidate, trustcache, boot_transport,
+               data_prepare)
+from .config import load, save
+from .firmware_audit import audit
+from .runtime_build import sha256
+
+BUILT_FILES = (("runtime", "l8keychain.dylib"), ("components", "securityd.patched"),
+               ("runtime", "xra1n_coreauth.dylib"), ("components", "coreauthd.patched"),
+               ("runtime", "xra1n_poster.dylib"), ("components", "PosterBoard.patched"),
+               ("runtime", "xrcam.dylib"), ("components", "cameracaptured.patched"))
+
+
+def built_inputs(root: Path) -> dict[str, Path]:
+    files = {}
+    for folder, name in BUILT_FILES:
+        path = root / folder / name
+        record = load(root / folder / "build.json").get("files", {}).get(name, {})
+        if not path.is_file() or record.get("sha256") != sha256(path):
+            raise ValueError(f"构建产物缺失或与报告不符: {path}")
+        files[name] = path
+    return files
+
+
+def _source_ticket(bundle: Path, private_dir: Path) -> Path:
+    metadata = load(bundle / "ticketed/packaging.json")
+    digest = metadata.get("ticket_sha256")
+    if not isinstance(digest, str) or len(digest) != 64:
+        raise ValueError(f"源启动包缺少票据哈希: {bundle}")
+    path = private_dir / (digest + ".im4m")
+    if not path.is_file() or sha256(path) != digest:
+        raise FileNotFoundError(f"缺少与源包匹配的本地设备票据: {path}")
+    return path
+
+
+def _verify_bundle_firmware(bundle: Path, firmware_hashes: dict[str, str]) -> None:
+    found = set()
+    def visit(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == "input_ipsw_sha256" and isinstance(item, str):
+                    found.add(item)
+                else:
+                    visit(item)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item)
+    visit(load(bundle / "readback.json"))
+    if not {firmware_hashes["xr"], firmware_hashes["ipad"]}.issubset(found) or not found.issubset(set(firmware_hashes.values())):
+        raise ValueError(f"启动源包的固件来源与当前所选 IPSW 不符: {bundle}")
+
+
+def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
+                ipsw_tool: Path, img4_tool: Path, disk_bundle: Path,
+                maintenance_bundle: Path, ticket: Path | None = None,
+                maintenance_ticket: Path | None = None,
+                image_paths: dict[str, Path] | None = None, force: bool = False) -> dict:
+    root = Path(config["workspace"]) / "xr26-inspector"
+    disk_bundle = disk_bundle.expanduser().resolve(strict=True)
+    maintenance_bundle = maintenance_bundle.expanduser().resolve(strict=True)
+    verified = audit(config, log, full=True, force=force)
+    runtime_build.build_runtime(source_dir, root / "runtime",
+        ipsw_hashes={key: entry["sha256"] for key, entry in verified.items()}, force=force)
+    helper = role_helper_build.build_helper(device_source, root / "role-helper", force=force)
+    selected = {}
+    supplied = image_paths or {}
+    for kind in ("ipad-os", "phone-os", "ipad-system", "phone-app"):
+        if kind in supplied:
+            selected[kind] = supplied[kind].expanduser().resolve(strict=True)
+        else:
+            selected[kind] = Path(image_extract.extract_image(kind, config, root / "images",
+                                                              ipsw_tool, force=force)["image"])
+    with image_mount.mounted_os(selected["ipad-os"], Path(config["ipad"])) as mounted:
+        components_build.build_components(mounted, root / "components",
+            mounted_root=True, ipsw_path=Path(config["ipad"]), force=force)
+        assets = asset_stage.stage_h11_assets(mounted, root / "h11_stage", ipsw_path=Path(config["ipad"]))
+    plan = system_plan.plan_images(config, {key: selected[key] for key in system_plan.TARGETS},
+                                   root / "system-plan.json")
+    binaries = built_inputs(root)
+    boot.validate_bundle(disk_bundle)
+    boot.validate_bundle(maintenance_bundle)
+    hashes = {key: entry["sha256"] for key, entry in verified.items()}
+    _verify_bundle_firmware(disk_bundle, hashes)
+    _verify_bundle_firmware(maintenance_bundle, hashes)
+    private = Path(config["xr"]).parent / "work/ram-tests/private"
+    disk_ticket = ticket or _source_ticket(disk_bundle, private)
+    ram_ticket = maintenance_ticket or _source_ticket(maintenance_bundle, private)
+    trustcache.build_candidate(disk_bundle / "RestoreTrustCache.bin", binaries,
+        root / "trustcache-built-candidate", ipsw_tool, img4_tool, force=force)
+    boot_candidate.create_candidate(disk_bundle, root / "trustcache-built-candidate",
+                                    root / "boot-candidate-v59", binaries)
+    ticketed_candidate.finalize_with_ticket(disk_bundle, root / "boot-candidate-v59",
+                                             disk_ticket, img4_tool, allow_fresh=True)
+    maintenance_candidate.build_candidate(maintenance_bundle, root / "role-helper/xr26_roleblock",
+                                          root / "maintenance-candidate-v12o", ipsw_tool, img4_tool)
+    ticketed_candidate.finalize_with_ticket(maintenance_bundle, root / "maintenance-candidate-v12o",
+                                             ram_ticket, img4_tool, allow_fresh=True)
+    report = {"ipsw_sha256": hashes,
+              "images": {kind: str(path) for kind, path in selected.items()},
+              "system_plan": plan, "runtime_files": len(runtime_build.SOURCES),
+              "component_files": len(components_build.COMPONENTS), "assets": assets["count"],
+              "disk_candidate": str(root / "boot-candidate-v59"),
+              "maintenance_candidate": str(root / "maintenance-candidate-v12o"),
+              "source_bundles": {"disk": str(disk_bundle), "maintenance": str(maintenance_bundle)},
+              "ticket_sha256": {"disk": sha256(disk_ticket), "maintenance": sha256(ram_ticket)},
+              "role_helper_sha256": helper["sha256"],
+              "offline_prepared": True, "device_tested": False, "boot_result": "unknown"}
+    save(root / "make-custom.json", report)
+    return report
+
+
+def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
+          execute: bool = False, maintenance_ready: bool = False) -> dict:
+    root = Path(config["workspace"]) / "xr26-inspector"
+    custom = load(root / "make-custom.json")
+    if custom.get("offline_prepared") is not True:
+        raise ValueError("请先运行 make-custom 并完成离线构建")
+    current = audit(config, logging.getLogger("xr26.flash"), full=True)
+    if custom.get("ipsw_sha256") != {key: item["sha256"] for key, item in current.items()}:
+        raise ValueError("当前 IPSW 与 make-custom 使用的固件不同")
+    maintenance = root / "maintenance-candidate-v12o"
+    disk = root / "boot-candidate-v59"
+    maintenance_proof = boot_transport.validate_maintenance(maintenance)
+    boot_transport.validate_disk(disk)
+    image_paths = {name: Path(path) for name, path in custom["images"].items()}
+    plan = system_plan.plan_images(config, {kind: image_paths[kind] for kind in system_plan.TARGETS},
+                                   root / "system-plan.json")
+    binaries = built_inputs(root)
+    preview = ramdisk_deploy.deploy_fixes(tccd_dir=root, ssh_key=ssh_key, dry_run=True,
+        trustcache_bin=disk / "RestoreTrustCache.bin", binary_overrides=binaries,
+        stage_dirs=(root / "h11_stage",))
+    if not preview["complete"]:
+        raise ValueError("兼容产物部署清单不完整: " + "; ".join(preview["missing"] + preview["problems"]))
+    steps = ["maintenance_ram_upload", "populate_xr26_volumes", "prepare_xr26_data",
+             "prepare_preboot", "apply_data_roles", "deploy_runtime_and_assets", "reboot"]
+    state = {"steps": steps, "planned_files": preview["total_files"],
+             "maintenance_target_ecid": f"{maintenance_proof['target']['ECID']:016X}",
+             "device_write_performed": False, "completed": [], "boot_result": "unknown"}
+    if not execute:
+        return state
+    if not maintenance_ready:
+        boot_transport.boot_maintenance(maintenance, loader, irecovery, execute=True)
+        state["completed"].append("maintenance_ram_upload")
+        save(root / "flash-state.json", state)
+    with system_deploy.USBRemote(ssh_key) as remote:
+        role_apply.verify_identity(remote, maintenance_proof["target"]["ECID"])
+        system_deploy.populate(plan, remote)
+        state["completed"].append("populate_xr26_volumes")
+        state["device_write_performed"] = True
+        save(root / "flash-state.json", state)
+        data_prepare.prepare(remote, maintenance_proof["target"]["ECID"], execute=True)
+        state["completed"].append("prepare_xr26_data")
+        save(root / "flash-state.json", state)
+        preboot_prepare.prepare(remote, maintenance_proof["target"]["ECID"], execute=True)
+        state["completed"].append("prepare_preboot")
+        save(root / "flash-state.json", state)
+        role_apply.apply(remote, root / "live-role-plan", maintenance_proof["target"]["ECID"], execute=True)
+        state["completed"].append("apply_data_roles")
+        save(root / "flash-state.json", state)
+    ramdisk_deploy.deploy_fixes(tccd_dir=root, ssh_key=ssh_key, dry_run=False,
+        trustcache_bin=disk / "RestoreTrustCache.bin", binary_overrides=binaries,
+        stage_dirs=(root / "h11_stage",))
+    state["completed"].extend(("deploy_runtime_and_assets", "reboot"))
+    state["awaiting_pwned_dfu_for_disk_boot"] = True
+    save(root / "flash-state.json", state)
+    return state

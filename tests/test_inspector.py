@@ -34,6 +34,10 @@ class InspectorTests(unittest.TestCase):
         self.assertEqual(settings(path), self.config)
         self.assertTrue((self.root / "xr26-inspector/verified.json").exists())
 
+    def test_advanced_menu_returns_to_main(self):
+        with patch("builtins.input", side_effect=["a", "0", "0"]), patch("builtins.print"):
+            self.assertEqual(cli.main([]), 0)
+
     def test_wrong_role(self):
         self.config["xr"] = self.config["ipad"]
         with self.assertRaises(ValueError):

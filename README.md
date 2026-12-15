@@ -3,7 +3,7 @@
 A local verifier and experimental tethered boot/deployment wrapper for **iOS 26.0.1 (`23A355`)** on
 the **A12 iPhone XR** (`iPhone11,8`, `N841AP`), starting from **iOS 18.7.12 (`22H390`)**.
 It inventories user-supplied IPSWs and can invoke separately prepared local boot and deployment artifacts. An end-to-end install from a stock 18.7.12 device has not been verified.
-The owner has authorized a full erase if needed. The current `populate-volumes` stage still uses separate XR26 volumes because that path has the strongest local experiment record. It does not yet implement a full erase restore or the subsequent Data-role and Preboot changes.
+The owner has authorized a full erase if needed. The tool currently follows the separate XR26 volume route because that path has the strongest local experiment record. Data-role and Preboot stages are implemented with simulated tests, while a full erase restore and a completed device run are still absent.
 
 ```sh
 git clone https://github.com/Peterdobby/XR-iOS26-tool.git
@@ -11,14 +11,17 @@ cd XR-iOS26-tool
 ./xr26.sh
 ```
 
-For three locally downloaded official IPSWs, start with the verified local preparation steps:
+For three locally downloaded official IPSWs, use the two main commands:
 
 ```sh
 ./xr26.sh configure --firmware-dir /path/to/official-ipsws
-./xr26.sh prepare-offline --ipsw-tool /path/to/ipsw
+./xr26.sh make-custom --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4
+./xr26.sh flash
 ```
 
-The `full` command currently checks build and deployment readiness. It exits nonzero for the current V58 bundle because its TrustCache does not include the newly built components. It is not a one-command installer yet.
+`make-custom` performs local IPSW checks, image extraction, runtime and component builds, A12 asset staging, TrustCache updates, and two ticketed boot drafts. The drafts use locally supplied V58 disk-boot and V12k maintenance source bundles and local device tickets. The repository does not distribute those device-bound files. `flash` is a no-write readiness check by default. `flash --execute --loader /path/to/usbliter8ctl` runs the experimental device stages and stops after reboot. Add `--boot-after-install` to prompt for the required pwned DFU and attempt the tethered disk boot in the same invocation. Neither execute path has been device-tested with this repository.
+
+The `full` command still serves as the earlier readiness checker. It is not an alias for `make-custom` and `flash` yet.
 
 An already installed iPhone XR can import its verified boot bundle with:
 
