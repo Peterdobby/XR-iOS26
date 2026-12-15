@@ -38,7 +38,7 @@ for requirements, stage-by-stage use, DFU steps, and current limitations.
 ## What is included
 
 - `xr26.sh` — top-level interactive launcher (zero third-party Python dependencies)
-- `src/xr26_inspector/` — IPSW audit/CRC/SHA-256 resume and individual Mach-O, TrustCache, asset, ramdisk and boot helpers. The CLI does not assemble those helpers into a fresh build.
+- `src/xr26_inspector/` — IPSW audit/CRC/SHA-256 resume, offline runtime and component preparation, asset staging, TrustCache candidate assembly, image verification, and experimental ramdisk and boot helpers. The CLI still does not build and install a complete system from a stock phone.
 - `runtime/` — four arm64e Objective-C runtime compatibility sources and a text-only AppleKeyStore symbol stub
 
 The same runtime source files are included as package data for wheel installs. A test checks that the top-level and packaged copies remain byte-identical. An offline wheel build and isolated virtual-environment install were exercised locally, including the `xr26-inspector` entry point and packaged runtime lookup.
