@@ -6,3 +6,5 @@ The `src/xr26_inspector/runtime/` files are byte-identical package-data copies o
 The local XRa1n documentation credits [Liter8](https://github.com/Xplo8E/Liter8) as the basis for several XR runtime fixes. Liter8 publishes an [MIT license](https://github.com/Xplo8E/Liter8/blob/main/LICENSE). Its upstream contributors retain their notices and rights. Before publishing copied code, the repository owner should verify attribution against the original source history.
 
 `runtime/AppleKeyStore.tbd` is a hand-written text stub naming two imported symbols and an install name. It contains no Apple binary code.
+
+The read-only `apfs_container.py` and `apfs_role.py` modules use published APFS structure fields described by [Apple's file-system documentation](https://developer.apple.com/documentation/Foundation/about-apple-file-system) and the [Apple File System Reference](https://developer.apple.com/support/apple-file-system/apple-file-system-reference.pdf). They are independently implemented in this repository and tested against a local official iPad OS image and saved XR superblocks. The separate Refract checkout used in old experiments is not bundled.

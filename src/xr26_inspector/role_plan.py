@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import struct
 from pathlib import Path
 
@@ -89,7 +90,11 @@ def plan_live(read_block, output_dir: Path) -> dict:
             with path.open("xb") as stream:
                 stream.write(block)
                 stream.flush()
+                os.fsync(stream.fileno())
+            if path.read_bytes() != block:
+                raise ValueError(f"APFS 本地备份回读失败: {path}")
     plan["physical_blocks_verified"] = True
+    plan["device_ecid_verified"] = False
     plan["blocks"] = {"Data": native_record, "XR26-Data": xr26_record}
     plan["backups"] = {label: str(output_dir / (label + "-before.bin")) for label in ("Data", "XR26-Data")}
     save(output_dir / "data-role-live-plan.json", plan)
