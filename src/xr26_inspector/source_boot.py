@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .config import load, save
 
-BOARD = {"xr": "n841ap", "ipad": "j210ap", "phone": "n104ap"}
+BOARD = {"xr": "n841ap", "ipad": frozenset({"j210ap", "j211ap", "j217ap", "j218ap"}), "phone": "n104ap"}
 COMPONENTS = {
     "xr": ("iBSS", "iBEC", "DeviceTree", "RestoreSEP", "ISP", "GFX", "ANE", "SIO"),
     "ipad": ("KernelCache", "RestoreRamDisk", "RestoreTrustCache", "Cryptex1,SystemTrustCache", "GFX", "ANE", "SIO"),
@@ -35,12 +35,24 @@ def digest(path: Path, algorithm: str = "sha256") -> str:
     return value.hexdigest()
 
 
-def selected_identity(manifest: dict, board: str) -> dict:
+def selected_identity(manifest: dict, board: str | set[str] | frozenset[str]) -> dict:
+    wanted = {board} if isinstance(board, str) else set(board)
     matches = [item for item in manifest.get("BuildIdentities", [])
-               if item.get("Info", {}).get("DeviceClass") == board
+               if item.get("Info", {}).get("DeviceClass") in wanted
                and item.get("Info", {}).get("Variant") == "Customer Erase Install (IPSW)"]
-    if len(matches) != 1:
-        raise ValueError(f"固件中 {board} 的 Erase Install 身份不唯一")
+    if not matches:
+        raise ValueError(f"固件中没有支持的 Erase Install 身份: {sorted(wanted)}")
+    if len(matches) > 1:
+        if isinstance(board, str):
+            raise ValueError(f"固件中 {board} 的 Erase Install 身份不唯一")
+        signatures = []
+        for item in matches:
+            signature = tuple(sorted((key, value.get("Info", {}).get("Path"),
+                                      value.get("Digest", b"").hex())
+                                     for key, value in item.get("Manifest", {}).items()))
+            signatures.append(signature)
+        if any(signature != signatures[0] for signature in signatures[1:]):
+            raise ValueError(f"支持的 A12 donor 身份组件不一致，请固定一个 donor board: {sorted(wanted)}")
     return matches[0]
 
 

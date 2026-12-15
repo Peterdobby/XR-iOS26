@@ -18,6 +18,15 @@ class SourceBootTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "不唯一"):
             source_boot.selected_identity({"BuildIdentities": [base, base]}, "n841ap")
 
+    def test_accepts_equivalent_a12_donor_boards(self):
+        def identity(board):
+            return {"Info": {"DeviceClass": board, "Variant": "Customer Erase Install (IPSW)"},
+                    "Manifest": {"KernelCache": {"Info": {"Path": "kernelcache"},
+                                                   "Digest": b"same"}}}
+        selected = source_boot.selected_identity({"BuildIdentities": [identity("j210ap"), identity("j217ap")]},
+                                                 source_boot.BOARD["ipad"])
+        self.assertEqual(selected["Info"]["DeviceClass"], "j210ap")
+
     def test_extract_manifest_digest_and_unpack_resume(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
