@@ -12,6 +12,7 @@ The repository does not currently provide a verified install from a stock iPhone
 - `XR-iOS26/logs/ram-tests/xr26-disk-boot-v58/20261214T135451Z/observed-result.json` and `20261215T094043Z/observed-result.json` both say `boot_result: unknown`, `apfs_root_mount: unknown`, `disk_userland: unknown`, `disk_heartbeat: unknown`, and `usb_initialization: unknown`. They record transport completion and observed `launchd` only. `bootx_transport_returncode: 0` is not proof of SpringBoard.
 - `XR-iOS26/logs/ram-tests/xr26-role-maintenance-v12k/20261215T093113Z/observed-result.json` records ramdisk mount and diagnostic userland, while SSH remains `unknown` and USB enumeration is separately unverified.
 - `XR-iOS26/reports/xr26-volume-layout-readiness.json` is a preparation report with `current_installed_version: 18.3`. It cannot establish a migration from 18.7.12. `XR-iOS26/reports/xr26-userland-repair-progress.json` documents observations from older V24–V27 packages and a remaining application registration problem. These reports do not establish V58 or V59 end-to-end success.
+- On 15 December 2026 a read-only USB inventory listed one device, but `ideviceinfo` returned `Invalid HostID (-21)` for version and build queries. This does not establish its current installed version. No pairing or device write was attempted during this audit.
 
 ## Missing integration and verification
 
