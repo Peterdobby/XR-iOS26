@@ -14,6 +14,8 @@ The repository does not currently provide a verified install from a stock iPhone
 - `XR-iOS26/reports/xr26-volume-layout-readiness.json` is a preparation report with `current_installed_version: 18.3`. It cannot establish a migration from 18.7.12. `XR-iOS26/reports/xr26-userland-repair-progress.json` documents observations from older V24–V27 packages and a remaining application registration problem. These reports do not establish V58 or V59 end-to-end success.
 - On 15 December 2026 a read-only USB inventory listed one device, but `ideviceinfo` returned `Invalid HostID (-21)` for version and build queries. This does not establish its current installed version. No pairing or device write was attempted during this audit.
 
+The new `device` command records a read-only normal-mode baseline in `device-baseline.json` and exits nonzero if the XR 18.7.12 build cannot be confirmed. The current connected device still fails that check because of `Invalid HostID`. This check does not substitute for a post-install device readback.
+
 ## Missing integration and verification
 
 1. A reproducible builder must derive the system image and boot bundle from the selected three IPSWs and detected device state. The CLI now builds four local runtime libraries but has no path from `configure` to a newly built system image and boot bundle.

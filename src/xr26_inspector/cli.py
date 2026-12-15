@@ -4,7 +4,7 @@ import shlex
 import zipfile
 from pathlib import Path
 
-from . import asset_stage, boot, ramdisk_deploy, runtime_build
+from . import asset_stage, boot, device_check, ramdisk_deploy, runtime_build
 from .config import CONFIG, HOME, TARGETS, firmware_folder, save, settings
 from .env_check import check
 from .firmware_audit import audit, discover, inventory
@@ -22,6 +22,7 @@ MENU = """
   8  Verify  · 完整校验 SHA-256 + ZIP CRC（支持续跑）
   9  Build Runtime · 编译 4 个 arm64e 兼容库
   10 Stage Assets · 从本地 iPad 系统挂载点暂存 A12 数据资产
+  11 Device · 只读确认当前设备为 XR 18.7.12 (22H390)
   0  退出
 """
 
@@ -86,7 +87,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets"],
+        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
     parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
@@ -105,7 +106,7 @@ def main(argv=None):
     menu = args.action == "menu"
     actions = {
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -117,7 +118,7 @@ def main(argv=None):
                 if choice == "0":
                     return 0
                 if choice not in actions:
-                    print("请输入 0 至 10")
+                    print("请输入 0 至 11")
                     continue
                 action = actions[choice]
 
@@ -126,6 +127,15 @@ def main(argv=None):
             elif action == "env":
                 for key, value in check(Path(settings(CONFIG).get("workspace", HOME))).items():
                     print(f"{key:14} {value}")
+            elif action == "device":
+                result = device_check.inspect()
+                cfg = settings(CONFIG)
+                if cfg:
+                    save(Path(cfg["workspace"]) / "xr26-inspector" / "device-baseline.json", result)
+                for key, value in result.items():
+                    print(f"{key:14} {value}")
+                if not result["ready"]:
+                    raise ValueError(result["reason"])
             elif action == "adopt":
                 target = args.existing_bundle or ask_path("已有启动包目录 (包含 boot.sh)")
                 adopt_bundle(CONFIG, target)

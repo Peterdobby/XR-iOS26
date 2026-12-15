@@ -38,6 +38,8 @@ for requirements, stage-by-stage use, DFU steps, and current limitations.
 
 `./xr26.sh stage-assets --ipad-root /path/to/mounted/ipad/system --stage-output /path/to/staging/h11_stage` copies selected A12 data assets and records their hashes. The user must independently verify that the mounted image comes from the selected iPad IPSW. This step does not mount or decrypt an image.
 
+Run `./xr26.sh device` while the phone is booted normally and connected over USB to read its model, iOS version and build. It writes a local `device-baseline.json` with a hash of the device identifier and exits with an error if the expected XR 18.7.12 baseline cannot be confirmed. A paired host is required for this read-only check.
+
 No Apple firmware, signing tickets, or device-bound boot images are included in this repository.
 They remain in your local workspace.
 See [source and third-party notes](THIRD_PARTY.md) for the migrated runtime source provenance.

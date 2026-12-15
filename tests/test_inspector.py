@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import asset_stage, cli, firmware_audit as fw
+from xr26_inspector import asset_stage, cli, device_check, firmware_audit as fw
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -113,3 +113,19 @@ class InspectorTests(unittest.TestCase):
         manifest = json.loads((self.root / "staged/manifest.json").read_text())
         self.assertEqual(manifest["files"][0][0], "System/Library/ImagingNetworks/model.H11.bin")
         self.assertEqual(len(manifest["files"][0][2]), 64)
+
+    def test_device_identity_preflight(self):
+        from subprocess import CompletedProcess
+        responses = [CompletedProcess([], 0, "device-id\n", "")]
+        responses.extend(CompletedProcess([], 0, value + "\n", "") for value in device_check.EXPECTED.values())
+        with patch.object(device_check, "_which", return_value="tool"), patch.object(device_check, "_run", side_effect=responses):
+            result = device_check.inspect()
+        self.assertTrue(result["ready"])
+        self.assertNotIn("device-id", str(result))
+        with patch.object(device_check, "_which", return_value="tool"), patch.object(device_check, "_run", side_effect=[
+                CompletedProcess([], 0, "device-id\n", ""),
+                CompletedProcess([], 255, "", "Invalid HostID (-21)"),
+        ]):
+            result = device_check.inspect()
+        self.assertFalse(result["ready"])
+        self.assertIn("配对记录无效", result["reason"])

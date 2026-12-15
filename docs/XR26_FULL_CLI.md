@@ -13,6 +13,7 @@ The first three commands inspect local firmware. The remaining commands require 
 ```sh
 ./xr26.sh env
 ./xr26.sh configure --firmware-dir /path/to/official-ipsws
+./xr26.sh device
 ./xr26.sh verify
 ./xr26.sh ramdisk
 ./xr26.sh install
