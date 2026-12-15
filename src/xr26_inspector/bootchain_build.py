@@ -180,8 +180,7 @@ def build_source_bundles(config: dict, root: Path, ipsw_tool: Path, img4_tool: P
                  root / "components/securityd.patched", root / "components/coreauthd.patched",
                  root / "components/PosterBoard.patched", root / "components/cameracaptured.patched"):
         disk_bins[path.name] = path
-    _merge_v2((stock / "phone/StaticTrustCache.raw", stock / "ipad/Cryptex1_SystemTrustCache.raw"
-               if (stock / "ipad/Cryptex1_SystemTrustCache.raw").exists() else stock / "phone/Cryptex1_SystemTrustCache.raw",
+    _merge_v2((stock / "phone/StaticTrustCache.raw", stock / "ipad/Cryptex1_SystemTrustCache.raw",
                stock / "phone/Cryptex1_AppTrustCache.raw"), disk_bins,
               root / "source-disk-tc/RestoreTrustCache.bin", ipsw_tool, img4_tool)
     # The iPad RestoreTrustCache is v1 and is the correct stock base for md0.

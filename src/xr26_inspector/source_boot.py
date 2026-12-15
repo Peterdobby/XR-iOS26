@@ -19,11 +19,11 @@ from .config import load, save
 BOARD = {"xr": "n841ap", "ipad": "j210ap", "phone": "n104ap"}
 COMPONENTS = {
     "xr": ("iBSS", "iBEC", "DeviceTree", "RestoreSEP", "ISP", "GFX", "ANE", "SIO"),
-    "ipad": ("KernelCache", "RestoreRamDisk", "RestoreTrustCache", "GFX", "ANE", "SIO"),
+    "ipad": ("KernelCache", "RestoreRamDisk", "RestoreTrustCache", "Cryptex1,SystemTrustCache", "GFX", "ANE", "SIO"),
     "phone": ("KernelCache", "StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"),
 }
 RAW = {"xr": ("iBSS", "iBEC", "DeviceTree", "RestoreSEP", "ISP"),
-       "ipad": ("KernelCache", "RestoreRamDisk", "RestoreTrustCache", "GFX", "ANE", "SIO"),
+       "ipad": ("KernelCache", "RestoreRamDisk", "RestoreTrustCache", "Cryptex1,SystemTrustCache", "GFX", "ANE", "SIO"),
        "phone": ("KernelCache", "StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache")}
 
 
