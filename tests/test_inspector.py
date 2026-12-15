@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import asset_stage, cli, device_check, firmware_audit as fw, image_provenance, trustcache
+from xr26_inspector import asset_stage, cli, device_check, firmware_audit as fw, image_extract, image_provenance, trustcache
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -201,3 +201,33 @@ class InspectorTests(unittest.TestCase):
             image.write_bytes(b"changed-image")
             with self.assertRaisesRegex(ValueError, "SHA-384"):
                 image_provenance.verify_mounted_os(root, ipsw)
+
+    def test_local_image_extraction_checks_manifest(self):
+        import hashlib
+        member = "043-test.dmg.aea"
+        payload = b"test-image"
+        manifest = {"BuildIdentities": [{"Info": {"DeviceClass": "j210ap"},
+                    "Manifest": {"OS": {"Info": {"Path": member},
+                                        "Digest": hashlib.sha384(payload).digest()}}}]}
+        ipsw = self.root / "image-test.ipsw"
+        with zipfile.ZipFile(ipsw, "w") as archive:
+            archive.writestr("BuildManifest.plist", plistlib.dumps(manifest))
+            archive.writestr(member, payload)
+        cfg = dict(self.config, ipad=str(ipsw))
+        tool = self.root / "ipsw-tool"
+        tool.write_text("tool")
+        def decrypt(command, **_):
+            Path(command[5], member.removesuffix(".aea")).write_bytes(payload)
+        with patch.object(image_extract.subprocess, "run", side_effect=decrypt) as run:
+            first = image_extract.extract_image("ipad-os", cfg, self.root / "images", tool)
+            second = image_extract.extract_image("ipad-os", cfg, self.root / "images", tool)
+        self.assertFalse(first["reused"])
+        self.assertTrue(second["reused"])
+        self.assertEqual(run.call_count, 1)
+        manifest["BuildIdentities"][0]["Manifest"]["OS"]["Digest"] = b"\0" * 48
+        with zipfile.ZipFile(ipsw, "w") as archive:
+            archive.writestr("BuildManifest.plist", plistlib.dumps(manifest))
+            archive.writestr(member, payload)
+        with patch.object(image_extract.subprocess, "run", side_effect=decrypt):
+            with self.assertRaisesRegex(ValueError, "SHA-384"):
+                image_extract.extract_image("ipad-os", cfg, self.root / "images_bad", tool)

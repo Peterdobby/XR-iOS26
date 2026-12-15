@@ -46,6 +46,8 @@ With `--components-root /path/to/mounted/ipad/os`, the command reads the four or
 `./xr26.sh stage-assets --ipad-root /path/to/mounted/ipad/system --stage-output /path/to/staging/h11_stage` copies selected A12 data assets and records their hashes.
 The command now checks the mounted image SHA-384 against the selected iPad IPSW's `BuildManifest.plist` first. On the current iPad OS image it staged 210 data files, including all 208 paths in the older local staging manifests. It skips ARM64 CPU Mach-O code while preserving GPU Mach-O archives. The command does not mount or decrypt an image.
 
+`./xr26.sh extract-image --image ipad-os` extracts the encrypted OS image from the selected local iPad IPSW, invokes a local `ipsw` binary to decrypt it, and checks the resulting DMG against the BuildManifest SHA-384. `ipad-system` and `phone-os` are also available. The output remains in the local workspace and can be reused. This command does not mount the image.
+
 Run `./xr26.sh device` while the phone is booted normally and connected over USB to read its model, iOS version and build. It writes a local `device-baseline.json` with a hash of the device identifier and exits with an error if the expected XR 18.7.12 baseline cannot be confirmed. A paired host is required for this read-only check.
 
 No Apple firmware, signing tickets, or device-bound boot images are included in this repository.
