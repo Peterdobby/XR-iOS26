@@ -10,11 +10,14 @@ cd XR-iOS26-tool
 ./xr26.sh
 ```
 
-For three locally downloaded official IPSWs:
+For three locally downloaded official IPSWs, start with the verified local preparation steps:
 
 ```sh
-./xr26.sh full --firmware-dir /path/to/official-ipsws
+./xr26.sh configure --firmware-dir /path/to/official-ipsws
+./xr26.sh prepare-offline --ipsw-tool /path/to/ipsw
 ```
+
+The `full` command currently checks build and deployment readiness. It exits nonzero for the current V58 bundle because its TrustCache does not include the newly built components. It is not a one-command installer yet.
 
 An already installed iPhone XR can import its verified boot bundle with:
 
