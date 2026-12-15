@@ -83,6 +83,8 @@ def deploy_fixes(
     include_h11_stages: tuple[str, ...] = ("h11_stage", "h11_stage_v59"),
     dry_run: bool = True,
     trustcache_bin: Path | None = None,
+    binary_overrides: dict[str, Path] | None = None,
+    stage_dirs: tuple[Path, ...] | None = None,
 ) -> dict:
     """Push patched daemons, runtime dylibs, and staged A12 H11/g11p assets onto disk1s9 via v12k SSH."""
     binaries: list[tuple[Path, str, str]] = [
@@ -95,6 +97,11 @@ def deploy_fixes(
         (tccd_dir / "xrcam.dylib", "usr/lib/xrcam.dylib", "0755"),
         (tccd_dir / "cameracaptured.patched", "usr/libexec/cameracaptured", "0755"),
     ]
+    if binary_overrides is not None:
+        expected = {source.name for source, _, _ in binaries}
+        if set(binary_overrides) != expected:
+            raise ValueError(f"构建产物列表不完整: {sorted(expected - set(binary_overrides))}")
+        binaries = [(binary_overrides[source.name], rel, mode) for source, rel, mode in binaries]
     present_bins = [(src, rel, mode) for src, rel, mode in binaries if src.is_file()]
     missing = [str(src) for src, _, _ in binaries if not src.is_file()]
     problems: list[str] = []
@@ -108,8 +115,8 @@ def deploy_fixes(
         problems.append("实际部署必须指定启动包 TrustCache")
 
     stage_files: list[tuple[Path, str, str]] = []
-    for stage_name in include_h11_stages:
-        stage_dir = tccd_dir / stage_name
+    selected_stages = stage_dirs if stage_dirs is not None else tuple(tccd_dir / name for name in include_h11_stages)
+    for stage_dir in selected_stages:
         manifest_p = stage_dir / "manifest.json"
         if not manifest_p.is_file():
             missing.append(str(manifest_p))

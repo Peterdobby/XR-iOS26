@@ -262,3 +262,27 @@ class InspectorTests(unittest.TestCase):
                 with image_mount.mounted_os(image, self.root / "ipad.ipsw"):
                     pass
         self.assertEqual(calls[-1], ["hdiutil", "detach", "/dev/disk-test"])
+
+    def test_install_preflight_uses_built_inputs(self):
+        names = ("l8keychain.dylib", "securityd.patched", "xra1n_coreauth.dylib",
+                 "coreauthd.patched", "xra1n_poster.dylib", "PosterBoard.patched",
+                 "xrcam.dylib", "cameracaptured.patched")
+        binaries = {}
+        for name in names:
+            path = self.root / name
+            path.write_bytes(b"built")
+            binaries[name] = path
+        stage = self.root / "assets"
+        stage.mkdir()
+        asset = stage / "System/Library/model.H11"
+        asset.parent.mkdir(parents=True)
+        asset.write_bytes(b"model")
+        import hashlib
+        (stage / "manifest.json").write_text(json.dumps({"files": [[
+            "System/Library/model.H11", 5, hashlib.sha256(b"model").hexdigest()]]}))
+        result = cli.ramdisk_deploy.deploy_fixes(tccd_dir=self.root / "absent",
+                    binary_overrides=binaries, stage_dirs=(stage,), dry_run=True)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["total_files"], 9)
+        with self.assertRaisesRegex(ValueError, "构建产物列表不完整"):
+            cli.ramdisk_deploy.deploy_fixes(binary_overrides={"l8keychain.dylib": binaries["l8keychain.dylib"]})

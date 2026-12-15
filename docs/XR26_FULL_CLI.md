@@ -33,6 +33,8 @@ When all three IPSWs share a directory, the CLI looks for `work/tccd-debug`, `wo
 
 `prepare-offline --image-path /path/to/decrypted/ipad-os.dmg` performs the local runtime, component and asset build in sequence. If `--image-path` is omitted, it first extracts the iPad OS image from the configured IPSW. It mounts read-only, checks the backing image against the manifest, and detaches mounts it creates. It leaves boot-package construction and device installation unfinished.
 
+With a configured existing boot bundle, add `--img4-tool /path/to/img4` to prepare a separate TrustCache candidate for the new binaries. `install --use-built` selects these new binaries and staged assets, then checks their CDHashes against the actual boot bundle. The candidate alone does not satisfy this check.
+
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.

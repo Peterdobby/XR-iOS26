@@ -196,18 +196,23 @@ def main(argv=None):
                 cfg = settings(CONFIG)
                 boot_sh = boot.resolve_boot_script(cfg, args.existing_bundle)
                 trustcache_bin = boot_sh.parent / "RestoreTrustCache.bin"
-                root = firmware_folder(cfg) if not (args.staging_dir and args.ssh_key) else None
-                stage = args.staging_dir or root / "work/tccd-debug"
+                root = firmware_folder(cfg) if not args.ssh_key else None
+                stage = args.staging_dir or (root / "work/tccd-debug" if root else Path(cfg["workspace"]))
                 key = args.ssh_key or root / "work/ram-tests/private/control_ssh_rsa"
+                built_root = Path(cfg["workspace"]) / "xr26-inspector"
+                overrides = built_binary_sources(cfg) if args.use_built else None
+                stages = (built_root / "h11_stage",) if args.use_built else None
                 preview = ramdisk_deploy.deploy_fixes(tccd_dir=stage, ssh_key=key, dry_run=True,
-                                                      trustcache_bin=trustcache_bin)
+                                                      trustcache_bin=trustcache_bin,
+                                                      binary_overrides=overrides, stage_dirs=stages)
                 print(f"待写入检查: 二进制/动态库={preview['binaries_ready']}, A12 资产={preview['stage_assets_ready']}, 总计={preview['total_files']} 文件")
                 if not preview["complete"]:
                     raise ValueError(f"部署输入不完整。缺失 {len(preview['missing'])} 项，其他问题 {len(preview['problems'])} 项。详情: {preview['missing'] + preview['problems']}")
                 do_exec = args.execute or (menu and ask_yes("确认已进入 v12k SSH Ramdisk 并开始写入 disk1s9？"))
                 if do_exec:
                     res = ramdisk_deploy.deploy_fixes(tccd_dir=stage, ssh_key=key, dry_run=False,
-                                                      trustcache_bin=trustcache_bin)
+                                                      trustcache_bin=trustcache_bin,
+                                                      binary_overrides=overrides, stage_dirs=stages)
                     print(f"写入完成: {res}")
             elif action == "boot":
                 cfg = settings(CONFIG)
@@ -258,6 +263,15 @@ def main(argv=None):
                         staged = asset_stage.stage_h11_assets(mounted, output_root / "h11_stage",
                             ipsw_path=Path(config["ipad"]))
                     print(f"离线准备完成: {len(components['files'])} 个重签组件、{staged['count']} 个 A12 数据资产。尚未生成启动包。")
+                    if args.img4_tool:
+                        local_ipsw = args.ipsw_tool or Path(_which("ipsw"))
+                        if not local_ipsw.is_file():
+                            local_ipsw = firmware_folder(config) / "work/tools/ipsw/ipsw"
+                        bundle = boot.resolve_boot_script(config, args.existing_bundle).parent
+                        candidate = trustcache.build_candidate(bundle / "RestoreTrustCache.bin",
+                            built_binary_sources(config), output_root / "trustcache-built-candidate",
+                            local_ipsw, args.img4_tool, force=args.force)
+                        print(f"另已生成离线 TrustCache 候选，新增 {len(candidate['added'])} 项。")
                 if action == "build-components" or ((args.components_source or args.components_root) and action in ("prepare", "full")):
                     if args.components_source and args.components_root:
                         raise ValueError("--components-source 与 --components-root 只能选择一个")
@@ -275,8 +289,11 @@ def main(argv=None):
                     print(f"已从 {root} 暂存 {staged['count']} 个 A12 数据资产，并核对所选 iPad IPSW 清单。")
                 if action == "full":
                     tc = boot.resolve_boot_script(config, args.existing_bundle).parent / "RestoreTrustCache.bin"
+                    overrides = built_binary_sources(config) if args.use_built else None
+                    stages = (Path(config["workspace"]) / "xr26-inspector" / "h11_stage",) if args.use_built else None
                     preview = ramdisk_deploy.deploy_fixes(tccd_dir=args.staging_dir or firmware_folder(config) / "work/tccd-debug",
-                                                          trustcache_bin=tc, dry_run=True)
+                                                          trustcache_bin=tc, dry_run=True,
+                                                          binary_overrides=overrides, stage_dirs=stages)
                     print(f"固件校验完成。当前工作区有 {preview['total_files']} 个暂存文件，完整性检查 {'通过' if preview['complete'] else '未通过'}。full 尚未构建系统卷、启动包或执行安装。")
                     if not preview["complete"]:
                         raise ValueError("暂存文件与启动包不匹配: " + "; ".join(preview["missing"] + preview["problems"]))
