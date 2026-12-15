@@ -1,0 +1,29 @@
+name: Test source package
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  offline-tests:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Run synthetic archive and manifest tests
+        run: PYTHONPATH=src python -m unittest discover -s tests -v
+      - name: Build wheel without firmware files
+        run: python -m pip wheel . --no-deps -w dist
+      - name: Check packaged runtime sources
+        run: |
+          python - <<'PY'
+          import glob
+          import zipfile
+          wheel = glob.glob('dist/*.whl')[0]
+          with zipfile.ZipFile(wheel) as archive:
+              names = archive.namelist()
+          assert len([name for name in names if name.startswith('xr26_inspector/runtime/')]) == 5
+          assert not any(name.endswith(('.ipsw', '.dmg', '.img4', '.im4p', '.dylib')) for name in names)
+          PY

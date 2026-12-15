@@ -42,6 +42,7 @@ for requirements, stage-by-stage use, DFU steps, and current limitations.
 - `runtime/` — four arm64e Objective-C runtime compatibility sources and a text-only AppleKeyStore symbol stub
 
 The same runtime source files are included as package data for wheel installs. A test checks that the top-level and packaged copies remain byte-identical. An offline wheel build and isolated virtual-environment install were exercised locally, including the `xr26-inspector` entry point and packaged runtime lookup.
+A GitHub Actions workflow runs synthetic offline tests and checks that its wheel includes runtime source files without firmware or device-bound binaries. The workflow has not run on GitHub yet.
 
 `./xr26.sh prepare` verifies the three IPSWs and compiles the four runtime libraries into the configured workspace under `xr26-inspector/runtime`. `./xr26.sh build-runtime` performs the same verified compilation step. The build report records source, linker input, toolchain, IPSW and output hashes. Repeated runs reuse matching local outputs. This does not assemble a system image or device boot bundle.
 
