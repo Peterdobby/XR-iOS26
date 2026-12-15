@@ -15,6 +15,7 @@ IMAGE_TYPES = {
     "ipad-os": ("ipad", "OS", {"j210ap", "j211ap", "j217ap", "j218ap"}),
     "ipad-system": ("ipad", "Cryptex1,SystemOS", {"j210ap", "j211ap", "j217ap", "j218ap"}),
     "phone-os": ("phone", "OS", {"n104ap"}),
+    "phone-app": ("phone", "Cryptex1,AppOS", {"n104ap"}),
 }
 
 
@@ -30,8 +31,6 @@ def extract_image(kind: str, config: dict, output_root: Path, ipsw_tool: Path,
                   *, force: bool = False) -> dict:
     role, component, boards = IMAGE_TYPES[kind]
     ipsw = Path(config[role]).resolve(strict=True)
-    if not ipsw_tool.is_file():
-        raise FileNotFoundError(f"缺少 ipsw 工具: {ipsw_tool}")
     folder = output_root / kind
     folder.mkdir(parents=True, exist_ok=True)
     report_path = folder / "extraction.json"
@@ -46,8 +45,11 @@ def extract_image(kind: str, config: dict, output_root: Path, ipsw_tool: Path,
         if len(choices) != 1:
             raise ValueError(f"{kind} 清单存在缺失或不一致的镜像条目")
         member, expected_sha384 = choices.pop()
-        if Path(member).name != member or not member.endswith(".dmg.aea"):
+        if Path(member).name != member or not member.endswith((".dmg.aea", ".dmg")):
             raise ValueError(f"不支持的 IPSW 镜像路径: {member}")
+        encrypted = member.endswith(".aea")
+        if encrypted and not ipsw_tool.is_file():
+            raise FileNotFoundError(f"缺少 ipsw 工具: {ipsw_tool}")
         wrapper = folder / member
         image = folder / member.removesuffix(".aea")
         old = load(report_path) if not force else {}
@@ -56,7 +58,7 @@ def extract_image(kind: str, config: dict, output_root: Path, ipsw_tool: Path,
                 and _digest(image, "sha384") == expected_sha384):
             return {**old, "reused": True}
         info = archive.getinfo(member)
-        if shutil.disk_usage(folder).free < info.file_size * 3:
+        if shutil.disk_usage(folder).free < info.file_size * (3 if encrypted else 1):
             raise OSError(f"磁盘空间不足以提取与解密 {member}")
         with tempfile.NamedTemporaryFile(dir=folder, delete=False) as temporary:
             temp_path = Path(temporary.name)
@@ -69,7 +71,8 @@ def extract_image(kind: str, config: dict, output_root: Path, ipsw_tool: Path,
                 temp_path.replace(wrapper)
             finally:
                 temp_path.unlink(missing_ok=True)
-    subprocess.run([str(ipsw_tool), "fw", "aea", str(wrapper), "--output", str(folder), "--no-color"], check=True)
+    if encrypted:
+        subprocess.run([str(ipsw_tool), "fw", "aea", str(wrapper), "--output", str(folder), "--no-color"], check=True)
     if not image.is_file():
         raise FileNotFoundError(f"解密后镜像缺失: {image}")
     actual = _digest(image, "sha384")

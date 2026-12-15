@@ -29,7 +29,7 @@ When all three IPSWs share a directory, the CLI looks for `work/tccd-debug`, `wo
 `prepare` compiles the four runtime libraries. If the iPad system image is already mounted, `stage-assets --ipad-root /path/to/mount --stage-output /path/to/staging/h11_stage` copies selected data assets and records hashes.
 `stage-assets` now verifies the mounted image's SHA-384 against the selected iPad IPSW manifest before copying. It accepts main OS and System cryptex images. The user still supplies a mounted image path.
 
-`extract-image --image ipad-os --ipsw-tool /path/to/ipsw` extracts and decrypts the selected local OS image, then hashes the DMG against the manifest. The options `ipad-system` and `phone-os` select the other local images. Mounting and unmounting are still separate steps.
+`extract-image --image ipad-os --ipsw-tool /path/to/ipsw` extracts and decrypts the selected local OS image, then hashes the DMG against the manifest. The options `ipad-system` and `phone-os` select other encrypted images. `phone-app` extracts the plain AppOS DMG without decryption. Mounting and unmounting are still separate steps.
 
 `prepare-offline --image-path /path/to/decrypted/ipad-os.dmg` performs the local runtime, component and asset build in sequence. If `--image-path` is omitted, it first extracts the iPad OS image from the configured IPSW. It mounts read-only, checks the backing image against the manifest, and detaches mounts it creates. It leaves boot-package construction and device installation unfinished.
 

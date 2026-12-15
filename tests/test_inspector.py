@@ -232,6 +232,23 @@ class InspectorTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SHA-384"):
                 image_extract.extract_image("ipad-os", cfg, self.root / "images_bad", tool)
 
+    def test_plain_app_image_needs_no_decryption_tool(self):
+        import hashlib
+        member = "043-app.dmg"
+        payload = b"app-cryptex"
+        manifest = {"BuildIdentities": [{"Info": {"DeviceClass": "n104ap"},
+                    "Manifest": {"Cryptex1,AppOS": {"Info": {"Path": member},
+                                                       "Digest": hashlib.sha384(payload).digest()}}}]}
+        ipsw = self.root / "phone-app.ipsw"
+        with zipfile.ZipFile(ipsw, "w") as archive:
+            archive.writestr("BuildManifest.plist", plistlib.dumps(manifest))
+            archive.writestr(member, payload)
+        with patch.object(image_extract.subprocess, "run") as run:
+            result = image_extract.extract_image("phone-app", dict(self.config, phone=str(ipsw)),
+                                                 self.root / "plain-images", self.root / "missing-tool")
+        self.assertTrue(result["manifest_sha384_verified"])
+        run.assert_not_called()
+
     def test_mount_manager_reuses_existing_mount(self):
         image = self.root / "system.dmg"
         image.write_bytes(b"image")
