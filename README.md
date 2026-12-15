@@ -6,8 +6,8 @@ It inventories user-supplied IPSWs and builds the firmware-derived boot inputs l
 The owner has authorized a full erase if needed. The tool currently follows the separate XR26 volume route because that path has the strongest local experiment record. Data-role and Preboot stages are implemented with simulated tests, while a full erase restore and a completed device run are still absent.
 
 ```sh
-git clone https://github.com/Peterdobby/XR-iOS26-tool.git
-cd XR-iOS26-tool
+git clone https://github.com/Peterdobby/XR-iOS26.git
+cd XR-iOS26
 ./xr26.sh
 ```
 
