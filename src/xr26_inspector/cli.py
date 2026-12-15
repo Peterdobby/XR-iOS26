@@ -117,6 +117,7 @@ def main(argv=None):
     parser.add_argument("--ramdisk-boot", type=Path, help="已制作的维护环境 boot.sh")
     parser.add_argument("--runtime-source", type=Path, help="四个兼容库源码所在目录")
     parser.add_argument("--components-source", type=Path, help="四个 .orig 系统组件所在目录")
+    parser.add_argument("--components-root", type=Path, help="含四个系统组件原件的已挂载系统根目录")
     parser.add_argument("--ipad-root", type=Path, help="已挂载的 iPad A12 26.0.1 系统根目录")
     parser.add_argument("--stage-output", type=Path, help="A12 数据资产暂存目录")
     parser.add_argument("--ipsw-tool", type=Path, help="本地 ipsw 可执行文件")
@@ -227,16 +228,21 @@ def main(argv=None):
                             Path(config["workspace"]) / "xr26-inspector" / "runtime",
                             ipsw_hashes={key: item["sha256"] for key, item in verified.items()}, force=args.force)
                     print(f"已编译或复用 {len(built['files'])} 个 arm64e 兼容库。")
-                if action == "build-components" or (args.components_source and action in ("prepare", "full")):
-                    component_source = args.components_source or firmware_folder(config) / "work/tccd-debug"
+                if action == "build-components" or ((args.components_source or args.components_root) and action in ("prepare", "full")):
+                    if args.components_source and args.components_root:
+                        raise ValueError("--components-source 与 --components-root 只能选择一个")
+                    component_source = args.components_root or args.components_source or firmware_folder(config) / "work/tccd-debug"
                     built = components_build.build_components(component_source,
-                        Path(config["workspace"]) / "xr26-inspector" / "components", force=args.force)
+                        Path(config["workspace"]) / "xr26-inspector" / "components",
+                        mounted_root=bool(args.components_root),
+                        ipsw_path=Path(config["ipad"]) if args.components_root else None,
+                        force=args.force)
                     print(f"已构建或复用 {len(built['files'])} 个重签组件。原件来源目录: {component_source}")
                 if action == "stage-assets" or (args.ipad_root and action in ("prepare", "full")):
                     root = args.ipad_root or ask_path("已挂载的 iPad 系统根目录")
                     output = args.stage_output or Path(config["workspace"]) / "xr26-inspector" / "h11_stage"
-                    staged = asset_stage.stage_h11_assets(root, output)
-                    print(f"已从 {root} 暂存 {staged['count']} 个 A12 数据资产。请独立核对挂载镜像的 IPSW 来源。")
+                    staged = asset_stage.stage_h11_assets(root, output, ipsw_path=Path(config["ipad"]))
+                    print(f"已从 {root} 暂存 {staged['count']} 个 A12 数据资产，并核对所选 iPad IPSW 清单。")
                 if action == "full":
                     tc = boot.resolve_boot_script(config, args.existing_bundle).parent / "RestoreTrustCache.bin"
                     preview = ramdisk_deploy.deploy_fixes(tccd_dir=args.staging_dir or firmware_folder(config) / "work/tccd-debug",

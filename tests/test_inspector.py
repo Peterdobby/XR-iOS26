@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import asset_stage, cli, device_check, firmware_audit as fw, trustcache
+from xr26_inspector import asset_stage, cli, device_check, firmware_audit as fw, image_provenance, trustcache
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -108,11 +108,15 @@ class InspectorTests(unittest.TestCase):
         source = root / "System/Library/ImagingNetworks"
         source.mkdir(parents=True)
         (source / "model.H11.bin").write_bytes(b"model-data")
-        (source / "binary.H11").write_bytes(b"\xca\xfe\xba\xbe" + b"\x00" * 64)
+        (source / "binary.H11").write_bytes(b"\xca\xfe\xba\xbe" + struct.pack(">I", 1) +
+                                               struct.pack(">I", 0x0100000C) + b"\0" * 16)
+        (source / "gpu.g11p").write_bytes(b"\xcf\xfa\xed\xfe" + struct.pack("<I", 0x01000013) + b"GPU")
         result = asset_stage.stage_h11_assets(root, self.root / "staged")
-        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["count"], 2)
         manifest = json.loads((self.root / "staged/manifest.json").read_text())
-        self.assertEqual(manifest["files"][0][0], "System/Library/ImagingNetworks/model.H11.bin")
+        self.assertEqual({row[0] for row in manifest["files"]}, {
+            "System/Library/ImagingNetworks/model.H11.bin",
+            "System/Library/ImagingNetworks/gpu.g11p"})
         self.assertEqual(len(manifest["files"][0][2]), 64)
 
     def test_device_identity_preflight(self):
@@ -177,3 +181,23 @@ class InspectorTests(unittest.TestCase):
         sources["xrcam.dylib"].write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "报告不符"):
             cli.built_binary_sources(self.config)
+
+    def test_mounted_image_matches_selected_ipsw_manifest(self):
+        import hashlib
+        root = self.root / "mount"
+        root.mkdir()
+        image = self.root / "system.dmg"
+        image.write_bytes(b"official-image")
+        ipsw = self.root / "ipad-test.ipsw"
+        digest = hashlib.sha384(image.read_bytes()).digest()
+        manifest = {"BuildIdentities": [{"Info": {"DeviceClass": "j210ap"},
+                                         "Manifest": {"OS": {"Digest": digest}}}]}
+        with zipfile.ZipFile(ipsw, "w") as archive:
+            archive.writestr("BuildManifest.plist", plistlib.dumps(manifest))
+        hdiutil = plistlib.dumps({"images": [{"image-path": str(image),
+                         "system-entities": [{"mount-point": str(root)}]}]})
+        with patch.object(image_provenance.subprocess, "check_output", return_value=hdiutil):
+            self.assertTrue(image_provenance.verify_mounted_os(root, ipsw)["manifest_sha384_verified"])
+            image.write_bytes(b"changed-image")
+            with self.assertRaisesRegex(ValueError, "SHA-384"):
+                image_provenance.verify_mounted_os(root, ipsw)

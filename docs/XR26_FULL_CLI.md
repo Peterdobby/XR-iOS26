@@ -26,8 +26,11 @@ The last three commands default to a dry run. `--execute` invokes separate local
 
 When all three IPSWs share a directory, the CLI looks for `work/tccd-debug`, `work/ram-tests/private/control_ssh_rsa`, and `artifacts/ram-tests/xr26-role-maintenance-v12k/boot.sh` beneath it. For other layouts, supply the explicit path options.
 
-`prepare` compiles the four runtime libraries. If the iPad system image is already mounted, `stage-assets --ipad-root /path/to/mount --stage-output /path/to/staging/h11_stage` copies selected data assets and records hashes. The mount's origin is not automatically tied to the selected IPSW.
+`prepare` compiles the four runtime libraries. If the iPad system image is already mounted, `stage-assets --ipad-root /path/to/mount --stage-output /path/to/staging/h11_stage` copies selected data assets and records hashes.
+`stage-assets` now verifies the mounted image's SHA-384 against the selected iPad IPSW manifest before copying. It accepts main OS and System cryptex images. The user still supplies a mounted image path.
 
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.
+
+For a mounted iPad OS image, use `build-components --components-root /path/to/mount`. This verifies the backing image SHA-384 against the selected iPad IPSW's `BuildManifest.plist` before reading the four binaries. The mount must be visible to `hdiutil`.

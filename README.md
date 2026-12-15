@@ -41,8 +41,10 @@ for requirements, stage-by-stage use, DFU steps, and current limitations.
 `./xr26.sh prepare` verifies the three IPSWs and compiles the four runtime libraries into the configured workspace under `xr26-inspector/runtime`. `./xr26.sh build-runtime` performs the same verified compilation step. The build report records source, linker input, toolchain, IPSW and output hashes. Repeated runs reuse matching local outputs. This does not assemble a system image or device boot bundle.
 
 `./xr26.sh build-components --components-source /path/to/four/originals` weak-links and re-signs four locally supplied `.orig` system components. It checks their signing identifiers and preserved entitlements, then writes a build report. The operator must verify each original's provenance from the selected firmware. These newly signed files have new CDHashes.
+With `--components-root /path/to/mounted/ipad/os`, the command reads the four originals directly from a mounted iPad OS image. It identifies the backing image via `hdiutil`, hashes it, and compares SHA-384 to the `OS` digest in the selected iPad IPSW's `BuildManifest.plist` before building.
 
-`./xr26.sh stage-assets --ipad-root /path/to/mounted/ipad/system --stage-output /path/to/staging/h11_stage` copies selected A12 data assets and records their hashes. The user must independently verify that the mounted image comes from the selected iPad IPSW. This step does not mount or decrypt an image.
+`./xr26.sh stage-assets --ipad-root /path/to/mounted/ipad/system --stage-output /path/to/staging/h11_stage` copies selected A12 data assets and records their hashes.
+The command now checks the mounted image SHA-384 against the selected iPad IPSW's `BuildManifest.plist` first. On the current iPad OS image it staged 210 data files, including all 208 paths in the older local staging manifests. It skips ARM64 CPU Mach-O code while preserving GPU Mach-O archives. The command does not mount or decrypt an image.
 
 Run `./xr26.sh device` while the phone is booted normally and connected over USB to read its model, iOS version and build. It writes a local `device-baseline.json` with a hash of the device identifier and exits with an error if the expected XR 18.7.12 baseline cannot be confirmed. A paired host is required for this read-only check.
 
