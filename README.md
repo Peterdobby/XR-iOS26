@@ -3,6 +3,7 @@
 A local verifier and experimental tethered boot/deployment wrapper for **iOS 26.0.1 (`23A355`)** on
 the **A12 iPhone XR** (`iPhone11,8`, `N841AP`), starting from **iOS 18.7.12 (`22H390`)**.
 It inventories user-supplied IPSWs and can invoke separately prepared local boot and deployment artifacts. An end-to-end install from a stock 18.7.12 device has not been verified.
+The owner has authorized a full erase if needed. The current `populate-volumes` stage still uses separate XR26 volumes because that path has the strongest local experiment record. It does not yet implement a full erase restore or the subsequent Data-role and Preboot changes.
 
 ```sh
 git clone https://github.com/Peterdobby/XR-iOS26-tool.git
