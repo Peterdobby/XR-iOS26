@@ -16,13 +16,10 @@ from .source_boot import digest
 from .trustcache_v1 import code_directory_hashes
 
 SSH_ENTRIES = (
-    "bin/sh", "bin/cat", "bin/cp", "bin/chmod", "bin/kill", "bin/sleep", "bin/date",
-    "bin/pwd", "bin/rmdir", "usr/bin/id", "usr/bin/uname", "usr/bin/head", "usr/bin/tail",
-    "usr/bin/grep", "usr/bin/stat", "usr/bin/find", "usr/bin/wc", "usr/sbin/sysctl",
-    "usr/sbin/chown", "usr/local/bin/dropbear", "usr/local/bin/dropbearkey",
+    "usr/local/bin/dropbear", "usr/local/bin/dropbearkey",
     "private/etc/dropbear/dropbear_rsa_host_key",
 )
-SSH_TAR_SHA256 = "3d3bb063377ca0addfd92d3450d64ce341945369e49edc853e82f56e6747f715"
+SSH_TAR_SHA256 = "4ab7c6aeacd57f694da99aebc665d48c99b72e9309769a51e00caddda6971606"
 
 
 def _plist_mount(image: Path) -> tuple[str, Path]:
