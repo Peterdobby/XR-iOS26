@@ -77,6 +77,15 @@ class USBRemote:
                                + process.stderr.decode(errors="replace"))
         return process.stdout.decode(errors="replace")
 
+    def read_block(self, address: int) -> bytes:
+        if address < 0:
+            raise ValueError("负数 APFS 块地址")
+        response = subprocess.run(["ssh", *self.options, f"/usr/local/bin/xr26_roleblock read {address}"],
+                                  capture_output=True, timeout=20)
+        if response.returncode or len(response.stdout) != 4096:
+            raise RuntimeError(f"APFS 原始块读取失败: {address}")
+        return response.stdout
+
     def upload_verified(self, source: Path, destination: str, expected_sha384: str) -> None:
         partial = destination + ".partial"
         self.run(f"/bin/mkdir -p {_quote(str(Path(destination).parent))}")

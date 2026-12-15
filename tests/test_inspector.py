@@ -532,3 +532,28 @@ class InspectorTests(unittest.TestCase):
         self.assertFalse(result["device_write_performed"])
         with self.assertRaisesRegex(ValueError, "原生 Data"):
             role_plan.plan_native_data(xr26, native)
+
+    def test_live_role_plan_saves_current_blocks_without_writes(self):
+        def block(name, role, flags):
+            data = bytearray(4096)
+            data[32:36] = b"APSB"
+            value = name.encode() + b"\0"
+            data[0x2C0:0x2C0 + len(value)] = value
+            struct.pack_into("<H", data, 0x3C4, role)
+            struct.pack_into("<Q", data, 0x108, flags)
+            struct.pack_into("<Q", data, 0, apfs_role.fletcher64(data))
+            return bytes(data)
+        blocks = {100: block("Data", 0x40, 0x100), 200: block("XR26-Data", 0x20, 1)}
+        records = [dict(slot=slot, physical_block=address, **apfs_role.inspect_block(data))
+                   for slot, address, data in ((2, 100, blocks[100]), (12, 200, blocks[200]))]
+        with patch.object(role_plan.ContainerReader, "volumes", return_value=records):
+            result = role_plan.plan_live(lambda address: blocks[address], self.root / "live-role")
+        self.assertTrue(result["physical_blocks_verified"])
+        self.assertFalse(result["device_write_performed"])
+        self.assertEqual((self.root / "live-role/Data-before.bin").read_bytes(), blocks[100])
+        changed = {**blocks, 200: block("XR26-Data", 0x40, 1)}
+        after_records = [dict(slot=slot, physical_block=address, **apfs_role.inspect_block(changed[address]))
+                         for slot, address in ((2, 100), (12, 200))]
+        with patch.object(role_plan.ContainerReader, "volumes", return_value=after_records):
+            with self.assertRaisesRegex(ValueError, "Data 角色"):
+                role_plan.plan_live(lambda address: changed[address], self.root / "bad-role")

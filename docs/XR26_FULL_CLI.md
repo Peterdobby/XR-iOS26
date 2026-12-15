@@ -51,6 +51,8 @@ After the maintenance environment is reachable, `volume-check` reads device iden
 
 `plan-data-role --native-data-block /path/to/Data-before.bin --xr26-data-block /path/to/XR26-Data-before.bin` creates an offline plan from two 4 KiB local backups. It validates expected names, roles, encryption flags and checksums. It does not write or verify current physical blocks on a device.
 
+`plan-data-role --live-role` reads the current APFS checkpoint and stores byte-exact backups through the maintenance ramdisk's SSH block helper. It still performs no role write. This branch requires live-device validation.
+
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.

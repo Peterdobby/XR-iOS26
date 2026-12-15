@@ -146,6 +146,7 @@ def main(argv=None):
     parser.add_argument("--block-file", type=Path, action="append", help="只读审计本地 APFS 卷超级块备份，可重复指定")
     parser.add_argument("--native-data-block", type=Path, help="原生 Data 卷 4 KiB 超级块本地备份")
     parser.add_argument("--xr26-data-block", type=Path, help="XR26-Data 卷 4 KiB 超级块本地备份")
+    parser.add_argument("--live-role", action="store_true", help="plan-data-role 通过维护 SSH 只读扫描实时 APFS 块")
     parser.add_argument("--apfs-raw", action="store_true", help="volume-check 时通过维护环境原始块读取卷角色")
     parser.add_argument("--use-built", action="store_true", help="trustcache 使用本工具新构建的八个组件")
     parser.add_argument("--force", action="store_true", help="verify 时忽略缓存")
@@ -256,12 +257,19 @@ def main(argv=None):
                 for record in records:
                     print(f"{record['name']}: role=0x{record['role']:x}, unencrypted={record['unencrypted']}, checksum_valid=True")
             elif action == "plan-data-role":
-                if not args.native_data_block or not args.xr26_data_block:
-                    raise ValueError("请指定 --native-data-block 和 --xr26-data-block")
                 cfg = settings(CONFIG)
-                report = Path(cfg["workspace"]) / "xr26-inspector" / "data-role-plan.json"
-                result = role_plan.plan_files(args.native_data_block, args.xr26_data_block, report)
-                print(f"离线计划已保存 {report}。写入顺序: {result['write_order']}。没有设备写入。")
+                if args.live_role:
+                    key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                    output = Path(cfg["workspace"]) / "xr26-inspector" / "live-role-plan"
+                    with system_deploy.USBRemote(key) as remote:
+                        result = role_plan.plan_live(remote.read_block, output)
+                    print(f"实时 APFS 只读计划已保存 {output}，已应用={result.get('already_applied', False)}。没有设备写入。")
+                else:
+                    if not args.native_data_block or not args.xr26_data_block:
+                        raise ValueError("请指定 --native-data-block 和 --xr26-data-block")
+                    report = Path(cfg["workspace"]) / "xr26-inspector" / "data-role-plan.json"
+                    result = role_plan.plan_files(args.native_data_block, args.xr26_data_block, report)
+                    print(f"离线计划已保存 {report}。写入顺序: {result['write_order']}。没有设备写入。")
             elif action == "adopt":
                 target = args.existing_bundle or ask_path("已有启动包目录 (包含 boot.sh)")
                 adopt_bundle(CONFIG, target)

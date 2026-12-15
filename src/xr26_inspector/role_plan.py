@@ -5,6 +5,7 @@ import hashlib
 import struct
 from pathlib import Path
 
+from .apfs_container import ContainerReader
 from .apfs_role import ROLE_OFFSET, fletcher64, inspect_block
 from .config import save
 
@@ -48,3 +49,48 @@ def plan_files(native_file: Path, xr26_file: Path, report_path: Path) -> dict:
     result["inputs"] = {"Data": str(native_file.resolve()), "XR26-Data": str(xr26_file.resolve())}
     save(report_path, result)
     return result
+
+
+def plan_live(read_block, output_dir: Path) -> dict:
+    """Read current blocks, save exact backups, and compute a no-write role plan."""
+    records = ContainerReader(read_block).volumes()
+    by_name = {record["name"]: record for record in records}
+    if len(by_name) != len(records) or "Data" not in by_name or "XR26-Data" not in by_name:
+        raise ValueError("APFS 卷名缺失或重复")
+    native_record, xr26_record = by_name["Data"], by_name["XR26-Data"]
+    if native_record["slot"] != 2 or xr26_record["slot"] <= 8:
+        raise ValueError("Data 卷槽位不符合 XR 预期")
+    if native_record["unencrypted"] or not xr26_record["unencrypted"]:
+        raise ValueError("Data 卷加密状态不符合预期")
+    native = read_block(native_record["physical_block"])
+    xr26 = read_block(xr26_record["physical_block"])
+    if hashlib.sha256(native).hexdigest() != native_record["sha256"] or hashlib.sha256(xr26).hexdigest() != xr26_record["sha256"]:
+        raise ValueError("APFS 卷超级块在扫描后发生变化")
+    state = (native_record["role"], xr26_record["role"])
+    data_roles = [record["name"] for record in records if record["role"] == 0x40]
+    if data_roles != (["Data"] if state == (0x40, 0x20) else ["XR26-Data"]):
+        raise ValueError(f"Data 角色卷数量或名称异常: {data_roles}")
+    if state == (0x00, 0x40):
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report = {"already_applied": True, "device_write_performed": False,
+                  "physical_blocks_verified": True, "blocks": {
+                      "Data": native_record, "XR26-Data": xr26_record}}
+        save(output_dir / "data-role-live-plan.json", report)
+        return report
+    if state != (0x40, 0x20):
+        raise ValueError(f"Data 角色状态不符合前态或后态: {state}")
+    plan = plan_native_data(native, xr26)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for label, block in (("Data", native), ("XR26-Data", xr26)):
+        path = output_dir / (label + "-before.bin")
+        if path.exists() and path.read_bytes() != block:
+            raise ValueError(f"已有备份与当前设备不同: {path}")
+        if not path.exists():
+            with path.open("xb") as stream:
+                stream.write(block)
+                stream.flush()
+    plan["physical_blocks_verified"] = True
+    plan["blocks"] = {"Data": native_record, "XR26-Data": xr26_record}
+    plan["backups"] = {label: str(output_dir / (label + "-before.bin")) for label in ("Data", "XR26-Data")}
+    save(output_dir / "data-role-live-plan.json", plan)
+    return plan
