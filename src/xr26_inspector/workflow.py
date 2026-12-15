@@ -122,7 +122,8 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
 
 
 def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
-          execute: bool = False, maintenance_ready: bool = False) -> dict:
+          execute: bool = False, maintenance_ready: bool = False,
+          serial: Path | None = None) -> dict:
     root = Path(config["workspace"]) / "xr26-inspector"
     custom = load(root / "make-custom.json")
     if custom.get("offline_prepared") is not True:
@@ -153,7 +154,8 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
     if not execute:
         return state
     if not maintenance_ready:
-        boot_transport.boot_maintenance(maintenance, loader, irecovery, execute=True)
+        boot_transport.boot_maintenance(maintenance, loader, irecovery, execute=True,
+                                        serial=serial, log_dir=root / "logs/maintenance")
         state["completed"].append("maintenance_ram_upload")
         save(root / "flash-state.json", state)
     with system_deploy.USBRemote(ssh_key) as remote:

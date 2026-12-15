@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import subprocess
+import sys
 import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .config import load, save
@@ -119,8 +123,44 @@ def _recovery(tool: Path, target: dict, timeout: int = 30) -> None:
     raise TimeoutError("等待同一 XR 进入 Recovery 超时")
 
 
+@contextmanager
+def _record_serial(serial: Path | None, log_dir: Path | None):
+    if serial is None:
+        yield None
+        return
+    if log_dir is None or not serial.exists():
+        raise FileNotFoundError("串口设备或日志目录未指定")
+    folder = log_dir / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    folder.mkdir(parents=True, exist_ok=False)
+    raw = folder / "uart.log"
+    ready = folder / "serial.ready"
+    command = [sys.executable, "-B", "-m", "xr26_inspector.serial_capture",
+               "--device", str(serial), "--output", str(raw),
+               "--index", str(folder / "uart-index.jsonl"),
+               "--ready-file", str(ready), "--parent-pid", str(os.getpid())]
+    logger = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and not ready.exists():
+            if logger.poll() is not None:
+                raise RuntimeError("串口记录器提前退出")
+            time.sleep(0.1)
+        if not ready.exists():
+            raise TimeoutError("串口记录器无法打开设备")
+        yield raw
+    finally:
+        logger.terminate()
+        try:
+            logger.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            logger.kill()
+            logger.wait()
+        ready.unlink(missing_ok=True)
+
+
 def _boot(candidate: Path, loader: Path, irecovery: Path, sequence: tuple[tuple[str, str], ...],
-          *, execute: bool = False) -> dict:
+          *, execute: bool = False, serial: Path | None = None,
+          log_dir: Path | None = None, observe_seconds: int = 90) -> dict:
     proof = _validate(candidate, sequence)
     if not execute:
         return {**proof, "dry_run": True}
@@ -142,24 +182,32 @@ def _boot(candidate: Path, loader: Path, irecovery: Path, sequence: tuple[tuple[
             or "CPID:8020" not in dfu_serials[0] or "BDID:0C" not in dfu_serials[0]
             or "PWND:[usbliter8]" not in dfu_serials[0]):
         raise ValueError("必须且只能连接已验证身份的目标 XR DFU 设备")
-    handoff = subprocess.run([str(loader), "boot", str(candidate / "iBSS.raw")], capture_output=True)
-    _recovery(irecovery, proof["target"])
-    for name, command in sequence:
-        path = candidate / "ticketed" / name
-        subprocess.run([str(irecovery), "-f", str(path)], check=True)
-        subprocess.run([str(irecovery), "-c", command], check=True)
-    report = {**proof, "dry_run": False, "device_tested": True,
-              "ibss_transport_returncode": handoff.returncode,
-              "image_upload": "transport_completed", "boot_result": "unknown"}
+    with _record_serial(serial, log_dir) as uart:
+        handoff = subprocess.run([str(loader), "boot", str(candidate / "iBSS.raw")], capture_output=True)
+        _recovery(irecovery, proof["target"])
+        for name, command in sequence:
+            path = candidate / "ticketed" / name
+            subprocess.run([str(irecovery), "-f", str(path)], check=True)
+            subprocess.run([str(irecovery), "-c", command], check=True)
+        if uart is not None and observe_seconds > 0:
+            time.sleep(observe_seconds)
+        report = {**proof, "dry_run": False, "device_tested": True,
+                  "ibss_transport_returncode": handoff.returncode,
+                  "image_upload": "transport_completed", "boot_result": "unknown",
+                  "uart_log": str(uart) if uart is not None else None}
     save(candidate / "transport-result.json", report)
     return report
 
 
 def boot_maintenance(candidate: Path, loader: Path, irecovery: Path,
-                     *, execute: bool = False) -> dict:
-    return _boot(candidate, loader, irecovery, MAINTENANCE_SEQUENCE, execute=execute)
+                     *, execute: bool = False, serial: Path | None = None,
+                     log_dir: Path | None = None, observe_seconds: int = 90) -> dict:
+    return _boot(candidate, loader, irecovery, MAINTENANCE_SEQUENCE, execute=execute,
+                 serial=serial, log_dir=log_dir, observe_seconds=observe_seconds)
 
 
 def boot_disk(candidate: Path, loader: Path, irecovery: Path,
-              *, execute: bool = False) -> dict:
-    return _boot(candidate, loader, irecovery, DISK_SEQUENCE, execute=execute)
+              *, execute: bool = False, serial: Path | None = None,
+              log_dir: Path | None = None, observe_seconds: int = 90) -> dict:
+    return _boot(candidate, loader, irecovery, DISK_SEQUENCE, execute=execute,
+                 serial=serial, log_dir=log_dir, observe_seconds=observe_seconds)

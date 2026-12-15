@@ -6,6 +6,8 @@
 
 `flash` verifies the offline candidates, three system images, eight signed binaries, 210 staged assets and the deployment TrustCache without connecting to the device. `flash --execute --loader /path/to/usbliter8ctl` sequences maintenance RAM upload, three XR26 volumes, Data population, Preboot, Data role changes and final compatibility file deployment. The device reboots at the end. A further pwned DFU and `boot-disk-candidate --execute` are required for tethered iOS 26 boot. Add `--boot-after-install` to perform that last upload after an interactive DFU prompt. This execute path has simulated tests only. A current matching device ticket is required at each RAM boot.
 
+Add `--capture-serial --serial /dev/cu.usbserial-...` to record optional 115200-baud DCSD output and timestamps during each new RAM upload. The logger is checked before the first USB upload and stopped afterward. Without this option, no serial device is required.
+
 `full` runs `make-custom` and then `flash` in the same invocation. Its default is an offline build plus a no-write deployment preflight. `full --execute` continues through the same experimental device stages as `flash --execute`.
 
 ## Required official IPSWs (local)

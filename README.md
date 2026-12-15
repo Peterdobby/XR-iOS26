@@ -20,6 +20,7 @@ For three locally downloaded official IPSWs, use the two main commands:
 ```
 
 `make-custom` always performs local IPSW checks, image extraction, runtime and component builds, and A12 asset staging. When locally supplied V58 disk-boot and V12k maintenance source bundles, `img4`, and device tickets are available, it also builds two ticketed boot drafts. The repository does not distribute those device-bound files. If boot inputs are absent, the content build succeeds and records `boot_candidates_ready: false`; `flash` then refuses to write. `flash` is a no-write readiness check by default. `flash --execute --loader /path/to/usbliter8ctl` runs the experimental device stages and stops after reboot. Add `--boot-after-install` to prompt for the required pwned DFU and attempt the tethered disk boot in the same invocation. Neither execute path has been device-tested with this repository.
+For DCSD logging, add `--capture-serial --serial /dev/cu.usbserial-...` to the new boot or flash commands. The standard-library recorder saves raw UART bytes and a host-time index under the local workspace. A pseudo-terminal capture test passes; the iPhone serial path remains untested.
 
 `full --firmware-dir /path/to/official-ipsws --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` runs `make-custom` followed by the no-write `flash` preflight. Add `--execute` only when ready for the experimental device stages. Like the two separate commands, it still needs the local boot-source bundles and device tickets.
 

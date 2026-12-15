@@ -175,6 +175,7 @@ def main(argv=None):
     parser.add_argument("--maintenance-ready", action="store_true", help="flash 时设备已在新维护环境，通过 SSH 续跑")
     parser.add_argument("--boot-after-install", action="store_true", help="flash 写入后等待用户重新进入 pwned DFU 并尝试磁盘引导")
     parser.add_argument("--serial", type=str, default="/dev/cu.usbserial-A507BMX4", help="DCSD 串口设备路径")
+    parser.add_argument("--capture-serial", action="store_true", help="在新引导入口中记录可选 DCSD 串口日志")
     args = parser.parse_args(argv)
     sibling = Path.cwd().parent / "XR-iOS26"
     source = args.source or (sibling if sibling.is_dir() else Path.cwd())
@@ -252,7 +253,8 @@ def main(argv=None):
                     key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
                     state = workflow.flash(cfg, loader=args.loader or Path(_which("usbliter8ctl")),
                         irecovery=args.irecovery_tool or Path(_which("irecovery")), ssh_key=key,
-                        execute=args.execute, maintenance_ready=args.maintenance_ready)
+                        execute=args.execute, maintenance_ready=args.maintenance_ready,
+                        serial=Path(args.serial) if args.capture_serial else None)
                     print(f"完整流程 {'设备安装阶段完成' if args.execute else 'dry-run 通过'}，待部署 {state['planned_files']} 个文件。启动结果仍需设备验证。")
             elif action == "flash":
                 cfg = settings(CONFIG)
@@ -262,7 +264,8 @@ def main(argv=None):
                 do_exec = args.execute or (menu and ask_yes("确认要按已生成的候选包执行设备安装？"))
                 state = workflow.flash(cfg, loader=args.loader or Path(_which("usbliter8ctl")),
                     irecovery=args.irecovery_tool or Path(_which("irecovery")), ssh_key=key,
-                    execute=do_exec, maintenance_ready=args.maintenance_ready)
+                    execute=do_exec, maintenance_ready=args.maintenance_ready,
+                    serial=Path(args.serial) if args.capture_serial else None)
                 if do_exec:
                     print(f"设备安装阶段已完成: {state['completed']}。设备重启后仍需 pwned DFU 和匹配当前 nonce 的磁盘启动票据。")
                     boot_now = args.boot_after_install or (menu and ask_yes("设备重新进入 pwned DFU 后，是否现在尝试磁盘引导？"))
@@ -271,7 +274,9 @@ def main(argv=None):
                         candidate = Path(cfg["workspace"]) / "xr26-inspector" / "boot-candidate-v59"
                         result = boot_transport.boot_disk(candidate,
                             args.loader or Path(_which("usbliter8ctl")),
-                            args.irecovery_tool or Path(_which("irecovery")), execute=True)
+                            args.irecovery_tool or Path(_which("irecovery")), execute=True,
+                            serial=Path(args.serial) if args.capture_serial else None,
+                            log_dir=Path(cfg["workspace"]) / "xr26-inspector/logs/disk")
                         print(f"磁盘镜像上传完成，系统启动结果仍需实机确认: {result['boot_result']}")
                 else:
                     print(f"设备安装 dry-run 通过: {state['planned_files']} 个待部署文件，阶段 {state['steps']}。没有设备写入。")
@@ -406,7 +411,9 @@ def main(argv=None):
                 do_exec = args.execute or (menu and ask_yes("确认设备已进入匹配票据的 pwned DFU，并上传维护候选 RAM 镜像？"))
                 result = boot_transport.boot_maintenance(candidate,
                     args.loader or Path(_which("usbliter8ctl")),
-                    args.irecovery_tool or Path(_which("irecovery")), execute=do_exec)
+                    args.irecovery_tool or Path(_which("irecovery")), execute=do_exec,
+                    serial=Path(args.serial) if args.capture_serial else None,
+                    log_dir=Path(cfg["workspace"]) / "xr26-inspector/logs/maintenance")
                 print(f"维护候选 {'RAM 上传完成' if do_exec else '离线校验完成'}。设备启动结果: {result['boot_result']}")
             elif action == "boot-disk-candidate":
                 cfg = settings(CONFIG)
@@ -414,7 +421,9 @@ def main(argv=None):
                 do_exec = args.execute or (menu and ask_yes("确认已安装匹配的系统卷，且设备处于匹配票据的 pwned DFU？"))
                 result = boot_transport.boot_disk(candidate,
                     args.loader or Path(_which("usbliter8ctl")),
-                    args.irecovery_tool or Path(_which("irecovery")), execute=do_exec)
+                    args.irecovery_tool or Path(_which("irecovery")), execute=do_exec,
+                    serial=Path(args.serial) if args.capture_serial else None,
+                    log_dir=Path(cfg["workspace"]) / "xr26-inspector/logs/disk")
                 print(f"磁盘启动候选 {'RAM 上传完成' if do_exec else '离线校验完成'}。系统启动结果: {result['boot_result']}")
             elif action == "apply-data-role":
                 cfg = settings(CONFIG)
