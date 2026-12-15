@@ -170,6 +170,16 @@ def ssh_public_key_path(config: dict, private_key: Path | None) -> Path | None:
     return existing
 
 
+def ssh_private_key_path(config: dict, explicit: Path | None) -> Path:
+    candidates = []
+    if explicit:
+        candidates.append(explicit.expanduser().resolve())
+    candidates.extend((Path.home() / ".ssh/id_ed25519", Path.home() / ".ssh/id_rsa"))
+    if config.get("xr"):
+        candidates.append(firmware_folder(config) / "work/ram-tests/private/control_ssh_rsa")
+    return next((path for path in candidates if path.is_file()), candidates[-1])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
@@ -314,7 +324,7 @@ def main(argv=None):
                     ssh_public_key=ssh_public_key_path(cfg, args.ssh_key))
                 print(f"本地内容已构建: {result['runtime_files']} 个兼容库、{result['component_files']} 个系统组件、{result['assets']} 个 A12 资产。启动候选 {'已齐全' if result['boot_candidates_ready'] else '尚需本地源包与票据'}。")
                 if action == "full":
-                    key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                    key = ssh_private_key_path(cfg, args.ssh_key)
                     state = workflow.flash(cfg, loader=args.loader or Path(_which("usbliter8ctl")),
                         irecovery=args.irecovery_tool or Path(_which("irecovery")), ssh_key=key,
                         execute=args.execute, maintenance_ready=args.maintenance_ready,
@@ -324,7 +334,7 @@ def main(argv=None):
                 cfg = settings(CONFIG)
                 if not cfg:
                     raise ValueError("请先运行 make-custom")
-                key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                key = ssh_private_key_path(cfg, args.ssh_key)
                 do_exec = args.execute or (menu and ask_yes("确认要按已生成的候选包执行设备安装？"))
                 if do_exec and args.fetch_ticket and not args.maintenance_ready:
                     root = Path(cfg["workspace"]) / "xr26-inspector"
@@ -438,14 +448,14 @@ def main(argv=None):
                     do_exec = args.execute or (menu and ask_yes("确认已进入维护环境，并创建或填充三个独立 XR26 卷？"))
                     if do_exec:
                         print("实验性首阶段安装。仅创建或填充三个 XR26 卷；当前代码尚无实机执行记录，也不处理 Preboot、Data 角色或引导包。")
-                        key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                        key = ssh_private_key_path(cfg, args.ssh_key)
                         with system_deploy.USBRemote(key) as remote:
                             deployed = system_deploy.populate(result, remote)
                         save(Path(cfg["workspace"]) / "xr26-inspector" / "system-populate-result.json", deployed)
                         print(f"独立卷填充完成: {deployed['completed']}。尚未修改原生 Preboot 或 Data 角色，也未引导系统。")
             elif action == "volume-check":
                 cfg = settings(CONFIG)
-                key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                key = ssh_private_key_path(cfg, args.ssh_key)
                 result = volume_check.inspect(key, raw_roles=args.apfs_raw)
                 save(Path(cfg["workspace"]) / "xr26-inspector" / "volume-check.json", result)
                 print(f"设备卷布局检查 {'通过' if result['layout_valid'] else '失败'}，XR26 卷: {result['target_volumes']}")
@@ -463,7 +473,7 @@ def main(argv=None):
             elif action == "plan-data-role":
                 cfg = settings(CONFIG)
                 if args.live_role:
-                    key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                    key = ssh_private_key_path(cfg, args.ssh_key)
                     output = Path(cfg["workspace"]) / "xr26-inspector" / "live-role-plan"
                     with system_deploy.USBRemote(key) as remote:
                         result = role_plan.plan_live(remote.read_block, output)
@@ -530,7 +540,7 @@ def main(argv=None):
                 root = Path(cfg["workspace"]) / "xr26-inspector"
                 candidate = root / "maintenance-candidate-v12o"
                 proof = boot_transport.validate_maintenance(candidate)
-                key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                key = ssh_private_key_path(cfg, args.ssh_key)
                 do_exec = args.execute or (menu and ask_yes("确认要在已验证的维护环境中修改两个 Data 卷角色？"))
                 with system_deploy.USBRemote(key) as remote:
                     result = role_apply.apply(remote, root / "live-role-plan", proof["target"]["ECID"], execute=do_exec)
@@ -539,7 +549,7 @@ def main(argv=None):
                 cfg = settings(CONFIG)
                 root = Path(cfg["workspace"]) / "xr26-inspector"
                 proof = boot_transport.validate_maintenance(root / "maintenance-candidate-v12o")
-                key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                key = ssh_private_key_path(cfg, args.ssh_key)
                 do_exec = args.execute or (menu and ask_yes("确认创建或填充 XR26-Data 卷？"))
                 with system_deploy.USBRemote(key) as remote:
                     result = data_prepare.prepare(remote, proof["target"]["ECID"], execute=do_exec)
@@ -549,7 +559,7 @@ def main(argv=None):
                 cfg = settings(CONFIG)
                 root = Path(cfg["workspace"]) / "xr26-inspector"
                 proof = boot_transport.validate_maintenance(root / "maintenance-candidate-v12o")
-                key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                key = ssh_private_key_path(cfg, args.ssh_key)
                 do_exec = args.execute or (menu and ask_yes("确认从已填充的 XR26 卷更新原生 Preboot？"))
                 with system_deploy.USBRemote(key) as remote:
                     result = preboot_prepare.prepare(remote, proof["target"]["ECID"], execute=do_exec)
@@ -565,7 +575,7 @@ def main(argv=None):
                 cfg = settings(CONFIG)
                 root = Path(cfg["workspace"]) / "xr26-inspector"
                 proof = boot_transport.validate_maintenance(root / "maintenance-candidate-v12o")
-                key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                key = ssh_private_key_path(cfg, args.ssh_key)
                 do_exec = args.execute or (menu and ask_yes("确认安装 XR 相机/ISP 资源并初始化软件 Keychain？"))
                 with system_deploy.USBRemote(key) as remote:
                     result = device_fixes.stage(remote, proof["target"]["ECID"], execute=do_exec)
@@ -579,7 +589,7 @@ def main(argv=None):
                 missing = trustcache.missing_cdhashes(root / "boot-candidate-v59/RestoreTrustCache.bin", overlays)
                 if missing:
                     raise ValueError(f"启动 TrustCache 缺少早期启动产物: {missing}")
-                key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                key = ssh_private_key_path(cfg, args.ssh_key)
                 do_exec = args.execute or (menu and ask_yes("确认安装早期启动包装器与 XR 无线固件？"))
                 with system_deploy.USBRemote(key) as remote:
                     result = boot_overlays.stage(remote, proof["target"]["ECID"], overlays, execute=do_exec)
@@ -610,7 +620,7 @@ def main(argv=None):
                 trustcache_bin = boot_sh.parent / "RestoreTrustCache.bin"
                 root = firmware_folder(cfg) if not args.ssh_key else None
                 stage = args.staging_dir or (root / "work/tccd-debug" if root else Path(cfg["workspace"]))
-                key = args.ssh_key or root / "work/ram-tests/private/control_ssh_rsa"
+                key = ssh_private_key_path(cfg, args.ssh_key)
                 built_root = Path(cfg["workspace"]) / "xr26-inspector"
                 overrides = built_binary_sources(cfg) if args.use_built else None
                 stages = (built_root / "h11_stage",) if args.use_built else None
