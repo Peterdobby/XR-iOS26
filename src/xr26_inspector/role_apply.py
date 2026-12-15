@@ -17,8 +17,7 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def apply(remote, output_dir: Path, expected_ecid: int, *, execute: bool = False) -> dict:
-    """Read current state first; write only after identity, backup and byte checks."""
+def verify_identity(remote, expected_ecid: int) -> None:
     if remote.run(f"{HELPER} version").strip() != VERSION:
         raise ValueError("维护环境未运行带哈希守卫的角色工具")
     identity = remote.run(f"{HELPER} identity").strip()
@@ -26,6 +25,11 @@ def apply(remote, output_dir: Path, expected_ecid: int, *, execute: bool = False
     raw_ecid = bytes.fromhex(match.group(1)) if match else b""
     if not match or expected_ecid not in (int.from_bytes(raw_ecid, "little"), int.from_bytes(raw_ecid, "big")):
         raise ValueError("维护环境 ECID 或设备型号与票据不符")
+
+
+def apply(remote, output_dir: Path, expected_ecid: int, *, execute: bool = False) -> dict:
+    """Read current state first; write only after identity, backup and byte checks."""
+    verify_identity(remote, expected_ecid)
     mounts = remote.run("/sbin/mount")
     if re.search(r"/dev/disk1s\d+", mounts):
         raise ValueError("APFS 内部卷仍已挂载，停止角色修改")
