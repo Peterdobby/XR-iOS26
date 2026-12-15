@@ -57,6 +57,8 @@ Supplying `--img4-tool` also builds the separate offline TrustCache candidate wh
 
 `./xr26.sh system-plan --main-image /path/to/iphone11-os.dmg --sys-image /path/to/ipad-systemos.dmg` verifies the three images needed for experimental `XR26-System`, `XR26-SysOS` and `XR26-AppOS` volumes against their selected IPSW manifests. The AppOS image defaults to the earlier `extract-image --image phone-app` output. It records the expected native volumes and marks device layout verification and writes as false. It is a read-only installation plan.
 
+`./xr26.sh volume-check` uses USB SSH in an already booted maintenance environment to read the APFS volume names and DeviceTree identity. It does not mount or write volumes. `install --execute` repeats this check before its first remote mount or file write and requires `XR26-System` to map to `disk1s9`. The current connected phone is not in a verified maintenance SSH state, so this remote check has not been exercised on it.
+
 Run `./xr26.sh device` while the phone is booted normally and connected over USB to read its model, iOS version and build. It writes a local `device-baseline.json` with a hash of the device identifier and exits with an error if the expected XR 18.7.12 baseline cannot be confirmed. A paired host is required for this read-only check.
 
 No Apple firmware, signing tickets, or device-bound boot images are included in this repository.

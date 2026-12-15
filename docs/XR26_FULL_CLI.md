@@ -41,6 +41,8 @@ With a configured existing boot bundle, add `--img4-tool /path/to/img4` to prepa
 
 `system-plan --main-image /path/to/iphone11-os.dmg --sys-image /path/to/ipad-systemos.dmg --app-image /path/to/iphone11-appos.dmg` verifies all three system images against their respective IPSW manifests and writes a local read-only target-volume plan. It does not inspect or create volumes on the phone.
 
+After the maintenance environment is reachable, `volume-check` reads device identity and APFS names over USB SSH. It requires the native eight volume names on their expected nodes. `install --execute` additionally requires `XR26-System` on `disk1s9` before mounting anything for write. This gate has unit tests for layout parsing, and still needs a live maintenance-ramdisk check.
+
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.

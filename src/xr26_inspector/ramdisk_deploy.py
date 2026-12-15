@@ -199,6 +199,11 @@ def deploy_fixes(
         if not master_started:
             raise RuntimeError(f"Timed out waiting for v12k SSH on port {port}")
 
+        from .volume_check import IDENTITY_COMMAND, VOLUME_COMMAND, assess, parse_volumes
+        layout = assess(parse_volumes(ssh(VOLUME_COMMAND)), ssh(IDENTITY_COMMAND))
+        if not layout["layout_valid"] or layout["target_volumes"]["XR26-System"] != "/dev/disk1s9":
+            raise ValueError("设备卷布局不符合 disk1s9 安装要求: " + "; ".join(layout["issues"]))
+
         ssh(
             "/bin/mkdir -p /mnt1 /mnt9 /mnt11 2>/dev/null || true; "
             "(/sbin/mount | /usr/bin/grep -q ' on /mnt1 ' || /sbin/mount_apfs -o ro /dev/disk1s1 /mnt1) && "

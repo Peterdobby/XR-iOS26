@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, system_plan, ticketed_candidate, trustcache
+from xr26_inspector import asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, system_plan, ticketed_candidate, trustcache, volume_check
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -375,3 +375,15 @@ class InspectorTests(unittest.TestCase):
         images["phone-app"].write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "清单不符"):
             system_plan.plan_images(config, images, report)
+
+    def test_read_only_volume_layout_parser(self):
+        names = ["System", "Data", "xART", "Baseband Data", "Hardware", "Preboot", "Update", "User"]
+        text = "\n".join(f"/dev/disk1s{index}:{name}" for index, name in enumerate(names, 1))
+        text += "\n/dev/disk1s9:XR26-System\n/dev/disk1s10:XR26-SysOS\n/dev/disk1s11:XR26-AppOS\n"
+        volumes = volume_check.parse_volumes(text)
+        result = volume_check.assess(volumes, '"target-type" = <"N841">')
+        self.assertTrue(result["layout_valid"])
+        self.assertTrue(result["read_only"])
+        self.assertFalse(result["volume_roles_verified"])
+        volumes["Data"] = "/dev/disk1s12"
+        self.assertFalse(volume_check.assess(volumes, 'N841')["layout_valid"])
