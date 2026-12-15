@@ -34,7 +34,7 @@ The last three commands default to a dry run. `--execute` invokes separate local
 
 `install --staging-dir /path/to/prepared/files` checks the eight named components and both asset manifests. Optional `--ssh-key` and `--ramdisk-boot` override the local maintenance paths. These options make an existing prepared workspace selectable, but do not build it from the three IPSWs.
 
-When all three IPSWs share a directory, the CLI looks for `work/tccd-debug`, `work/ram-tests/private/control_ssh_rsa`, and `artifacts/ram-tests/xr26-role-maintenance-v12k/boot.sh` beneath it. For other layouts, supply the explicit path options.
+When all three IPSWs share a directory, the CLI can reuse a matching local public/private SSH key pair. The source builder uses the repository's generic Dropbear payload and does not require a historical research checkout. For other layouts, supply `--ssh-key`, `--ticket` and tool paths explicitly.
 
 `prepare` compiles the four runtime libraries. If the iPad system image is already mounted, `stage-assets --ipad-root /path/to/mount --stage-output /path/to/staging/h11_stage` copies selected data assets and records hashes.
 `stage-assets` now verifies the mounted image's SHA-384 against the selected iPad IPSW manifest before copying. It accepts main OS and System cryptex images. The user still supplies a mounted image path.

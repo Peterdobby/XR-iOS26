@@ -10,9 +10,9 @@ from pathlib import Path
 
 from .trustcache import missing_cdhashes
 
-DEFAULT_RAMDISK_BOOT = Path("/Volumes/iOSProjects/XR-iOS26/artifacts/ram-tests/xr26-role-maintenance-v12k/boot.sh")
-DEFAULT_SSH_KEY = Path("/Volumes/iOSProjects/XR-iOS26/work/ram-tests/private/control_ssh_rsa")
-DEFAULT_TCCD_DIR = Path("/Volumes/iOSProjects/XR-iOS26/work/tccd-debug")
+DEFAULT_RAMDISK_BOOT = Path("maintenance-candidate-v12o/boot.sh")
+DEFAULT_SSH_KEY = Path("ssh_key")
+DEFAULT_TCCD_DIR = Path("xr26-inspector")
 CTL_PATH = "/tmp/ssh_xr26_tool_%r@%h:%p"
 
 
