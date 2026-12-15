@@ -8,3 +8,5 @@ The local XRa1n documentation credits [Liter8](https://github.com/Xplo8E/Liter8)
 `runtime/AppleKeyStore.tbd` is a hand-written text stub naming two imported symbols and an install name. It contains no Apple binary code.
 
 The read-only `apfs_container.py` and `apfs_role.py` modules use published APFS structure fields described by [Apple's file-system documentation](https://developer.apple.com/documentation/Foundation/about-apple-file-system) and the [Apple File System Reference](https://developer.apple.com/support/apple-file-system/apple-file-system-reference.pdf). They are independently implemented in this repository and tested against a local official iPad OS image and saved XR superblocks. The separate Refract checkout used in old experiments is not bundled.
+
+`device/xr26_roleblock.c` and its entitlement plist were migrated from the user's local XR research workspace and revised to add a per-block SHA-256 guard and remove a test-device-only address. The `src/xr26_inspector/device/` copies are byte-identical package data for wheel installs. No compiled helper is distributed in Git.

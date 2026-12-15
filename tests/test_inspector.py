@@ -402,6 +402,8 @@ class InspectorTests(unittest.TestCase):
         package = repo / "src/xr26_inspector/runtime"
         for source in (repo / "runtime").iterdir():
             self.assertEqual(source.read_bytes(), (package / source.name).read_bytes())
+        for source in (repo / "device").iterdir():
+            self.assertEqual(source.read_bytes(), (repo / "src/xr26_inspector/device" / source.name).read_bytes())
 
     def test_new_xr_volumes_populate_without_native_commands(self):
         class FakeRemote:

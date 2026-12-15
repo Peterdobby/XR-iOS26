@@ -25,5 +25,6 @@ jobs:
           with zipfile.ZipFile(wheel) as archive:
               names = archive.namelist()
           assert len([name for name in names if name.startswith('xr26_inspector/runtime/')]) == 5
+          assert len([name for name in names if name.startswith('xr26_inspector/device/')]) == 2
           assert not any(name.endswith(('.ipsw', '.dmg', '.img4', '.im4p', '.dylib')) for name in names)
           PY
