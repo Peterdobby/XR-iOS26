@@ -220,22 +220,34 @@ def main(argv=None):
                 if not local_ipsw.is_file():
                     local_ipsw = firmware_folder(cfg) / "work/tools/ipsw/ipsw"
                 img4 = args.img4_tool or Path(_which("img4"))
-                disk_bundle = args.existing_bundle or boot.resolve_boot_script(cfg).parent
+                if args.ipsw_tool and not local_ipsw.is_file():
+                    raise FileNotFoundError(f"make-custom 缺少指定的 ipsw 工具: {local_ipsw}")
+                if args.img4_tool and not img4.is_file():
+                    raise FileNotFoundError(f"make-custom 缺少指定的 img4 工具: {img4}")
+                try:
+                    disk_bundle = args.existing_bundle or boot.resolve_boot_script(cfg).parent
+                except FileNotFoundError:
+                    disk_bundle = None
                 maintenance = args.maintenance_bundle or firmware_folder(cfg) / "artifacts/ram-tests/xr26-role-maintenance-v12k"
-                for tool in (local_ipsw, img4):
-                    if not tool.is_file():
-                        raise FileNotFoundError(f"make-custom 缺少本地工具: {tool}")
-                boot.validate_bundle(disk_bundle)
-                boot.validate_bundle(maintenance)
+                if not maintenance.is_dir():
+                    if args.maintenance_bundle:
+                        raise FileNotFoundError(maintenance)
+                    maintenance = None
+                if args.existing_bundle:
+                    boot.validate_bundle(disk_bundle)
+                if maintenance and args.maintenance_bundle:
+                    boot.validate_bundle(maintenance)
                 images = {kind: path for kind, path in (("ipad-os", args.image_path),
                           ("phone-os", args.main_image), ("ipad-system", args.sys_image),
                           ("phone-app", args.app_image)) if path}
+                if len(images) < 4 and not local_ipsw.is_file():
+                    raise FileNotFoundError("镜像提取需要本地 ipsw 工具，请使用 --ipsw-tool")
                 result = workflow.make_custom(cfg, log, source_dir=args.runtime_source or runtime_sources(),
                     device_source=args.device_source or role_helper_build.default_sources(),
-                    ipsw_tool=local_ipsw, img4_tool=img4, disk_bundle=disk_bundle,
+                    ipsw_tool=local_ipsw, img4_tool=img4 if img4.is_file() else None, disk_bundle=disk_bundle,
                     maintenance_bundle=maintenance, ticket=args.ticket,
                     maintenance_ticket=args.maintenance_ticket, image_paths=images, force=args.force)
-                print(f"离线候选已构建: {result['runtime_files']} 个兼容库、{result['component_files']} 个系统组件、{result['assets']} 个 A12 资产。设备尚未安装或引导。")
+                print(f"本地内容已构建: {result['runtime_files']} 个兼容库、{result['component_files']} 个系统组件、{result['assets']} 个 A12 资产。启动候选 {'已齐全' if result['boot_candidates_ready'] else '尚需本地源包与票据'}。")
                 if action == "full":
                     key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
                     state = workflow.flash(cfg, loader=args.loader or Path(_which("usbliter8ctl")),

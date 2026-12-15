@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +23,7 @@ class WorkflowTests(unittest.TestCase):
         self.config = {"workspace": str(self.root)}
         save(self.root / "xr26-inspector/make-custom.json", {
             "offline_prepared": True,
+            "boot_candidates_ready": True,
             "ipsw_sha256": {"xr": "a", "ipad": "b", "phone": "c"},
             "images": {"phone-os": "main", "ipad-system": "sys", "phone-app": "app"},
         })
@@ -75,6 +77,29 @@ class WorkflowTests(unittest.TestCase):
         workflow._verify_bundle_firmware(bundle, hashes)
         with self.assertRaisesRegex(ValueError, "固件来源"):
             workflow._verify_bundle_firmware(bundle, dict(hashes, ipad="d" * 64))
+
+    def test_make_custom_builds_firmware_content_without_boot_templates(self):
+        images = {}
+        for kind in ("ipad-os", "phone-os", "ipad-system", "phone-app"):
+            path = self.root / (kind + ".dmg")
+            path.write_bytes(kind.encode())
+            images[kind] = path
+        config = dict(self.config, xr="xr.ipsw", ipad="ipad.ipsw", phone="phone.ipsw")
+        verified = {key: {"sha256": key} for key in ("xr", "ipad", "phone")}
+        with patch.object(workflow, "audit", return_value=verified), patch.object(
+                workflow.runtime_build, "build_runtime"), patch.object(
+                workflow.role_helper_build, "build_helper", return_value={"sha256": "helper"}), patch.object(
+                workflow.image_mount, "mounted_os", return_value=nullcontext(self.root)), patch.object(
+                workflow.components_build, "build_components"), patch.object(
+                workflow.asset_stage, "stage_h11_assets", return_value={"count": 210}), patch.object(
+                workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
+                workflow, "built_inputs", return_value={}):
+            result = workflow.make_custom(config, None, source_dir=self.root, device_source=self.root,
+                ipsw_tool=self.root / "missing-ipsw", image_paths=images)
+        self.assertTrue(result["offline_prepared"])
+        self.assertFalse(result["boot_candidates_ready"])
+        with self.assertRaisesRegex(ValueError, "启动候选"):
+            workflow.flash(config, loader=Path("loader"), irecovery=Path("irecovery"), ssh_key=Path("key"))
 
 
 if __name__ == "__main__":

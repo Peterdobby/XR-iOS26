@@ -59,13 +59,11 @@ def _verify_bundle_firmware(bundle: Path, firmware_hashes: dict[str, str]) -> No
 
 
 def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
-                ipsw_tool: Path, img4_tool: Path, disk_bundle: Path,
-                maintenance_bundle: Path, ticket: Path | None = None,
+                ipsw_tool: Path, img4_tool: Path | None = None, disk_bundle: Path | None = None,
+                maintenance_bundle: Path | None = None, ticket: Path | None = None,
                 maintenance_ticket: Path | None = None,
                 image_paths: dict[str, Path] | None = None, force: bool = False) -> dict:
     root = Path(config["workspace"]) / "xr26-inspector"
-    disk_bundle = disk_bundle.expanduser().resolve(strict=True)
-    maintenance_bundle = maintenance_bundle.expanduser().resolve(strict=True)
     verified = audit(config, log, full=True, force=force)
     runtime_build.build_runtime(source_dir, root / "runtime",
         ipsw_hashes={key: entry["sha256"] for key, entry in verified.items()}, force=force)
@@ -85,32 +83,38 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
     plan = system_plan.plan_images(config, {key: selected[key] for key in system_plan.TARGETS},
                                    root / "system-plan.json")
     binaries = built_inputs(root)
-    boot.validate_bundle(disk_bundle)
-    boot.validate_bundle(maintenance_bundle)
     hashes = {key: entry["sha256"] for key, entry in verified.items()}
-    _verify_bundle_firmware(disk_bundle, hashes)
-    _verify_bundle_firmware(maintenance_bundle, hashes)
-    private = Path(config["xr"]).parent / "work/ram-tests/private"
-    disk_ticket = ticket or _source_ticket(disk_bundle, private)
-    ram_ticket = maintenance_ticket or _source_ticket(maintenance_bundle, private)
-    trustcache.build_candidate(disk_bundle / "RestoreTrustCache.bin", binaries,
-        root / "trustcache-built-candidate", ipsw_tool, img4_tool, force=force)
-    boot_candidate.create_candidate(disk_bundle, root / "trustcache-built-candidate",
-                                    root / "boot-candidate-v59", binaries)
-    ticketed_candidate.finalize_with_ticket(disk_bundle, root / "boot-candidate-v59",
-                                             disk_ticket, img4_tool, allow_fresh=True)
-    maintenance_candidate.build_candidate(maintenance_bundle, root / "role-helper/xr26_roleblock",
-                                          root / "maintenance-candidate-v12o", ipsw_tool, img4_tool)
-    ticketed_candidate.finalize_with_ticket(maintenance_bundle, root / "maintenance-candidate-v12o",
-                                             ram_ticket, img4_tool, allow_fresh=True)
+    boot_ready = all((disk_bundle, maintenance_bundle, img4_tool))
+    if boot_ready:
+        disk_bundle = disk_bundle.expanduser().resolve(strict=True)
+        maintenance_bundle = maintenance_bundle.expanduser().resolve(strict=True)
+        boot.validate_bundle(disk_bundle)
+        boot.validate_bundle(maintenance_bundle)
+        _verify_bundle_firmware(disk_bundle, hashes)
+        _verify_bundle_firmware(maintenance_bundle, hashes)
+        private = Path(config["xr"]).parent / "work/ram-tests/private"
+        disk_ticket = ticket or _source_ticket(disk_bundle, private)
+        ram_ticket = maintenance_ticket or _source_ticket(maintenance_bundle, private)
+        trustcache.build_candidate(disk_bundle / "RestoreTrustCache.bin", binaries,
+            root / "trustcache-built-candidate", ipsw_tool, img4_tool, force=force)
+        boot_candidate.create_candidate(disk_bundle, root / "trustcache-built-candidate",
+                                        root / "boot-candidate-v59", binaries)
+        ticketed_candidate.finalize_with_ticket(disk_bundle, root / "boot-candidate-v59",
+                                                 disk_ticket, img4_tool, allow_fresh=True)
+        maintenance_candidate.build_candidate(maintenance_bundle, root / "role-helper/xr26_roleblock",
+                                              root / "maintenance-candidate-v12o", ipsw_tool, img4_tool)
+        ticketed_candidate.finalize_with_ticket(maintenance_bundle, root / "maintenance-candidate-v12o",
+                                                 ram_ticket, img4_tool, allow_fresh=True)
     report = {"ipsw_sha256": hashes,
               "images": {kind: str(path) for kind, path in selected.items()},
               "system_plan": plan, "runtime_files": len(runtime_build.SOURCES),
               "component_files": len(components_build.COMPONENTS), "assets": assets["count"],
-              "disk_candidate": str(root / "boot-candidate-v59"),
-              "maintenance_candidate": str(root / "maintenance-candidate-v12o"),
-              "source_bundles": {"disk": str(disk_bundle), "maintenance": str(maintenance_bundle)},
-              "ticket_sha256": {"disk": sha256(disk_ticket), "maintenance": sha256(ram_ticket)},
+              "boot_candidates_ready": bool(boot_ready),
+              "disk_candidate": str(root / "boot-candidate-v59") if boot_ready else None,
+              "maintenance_candidate": str(root / "maintenance-candidate-v12o") if boot_ready else None,
+              "source_bundles": {"disk": str(disk_bundle) if disk_bundle else None,
+                                 "maintenance": str(maintenance_bundle) if maintenance_bundle else None},
+              "ticket_sha256": {"disk": sha256(disk_ticket), "maintenance": sha256(ram_ticket)} if boot_ready else None,
               "role_helper_sha256": helper["sha256"],
               "offline_prepared": True, "device_tested": False, "boot_result": "unknown"}
     save(root / "make-custom.json", report)
@@ -123,6 +127,8 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
     custom = load(root / "make-custom.json")
     if custom.get("offline_prepared") is not True:
         raise ValueError("请先运行 make-custom 并完成离线构建")
+    if custom.get("boot_candidates_ready") is not True:
+        raise ValueError("启动候选尚未构建；flash 需要本地磁盘与维护源包及设备票据")
     current = audit(config, logging.getLogger("xr26.flash"), full=True)
     if custom.get("ipsw_sha256") != {key: item["sha256"] for key, item in current.items()}:
         raise ValueError("当前 IPSW 与 make-custom 使用的固件不同")
