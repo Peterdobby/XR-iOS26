@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
+from xr26_inspector import apfs_role, asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -463,3 +463,16 @@ class InspectorTests(unittest.TestCase):
         remote.run = lambda command, **_: "/dev/disk1s9\n"
         with self.assertRaisesRegex(ValueError, "内部卷"):
             remote.sync_image("/mnt9/_stage/image.dmg", "/mnt10")
+
+    def test_apfs_role_backup_inspection(self):
+        block = bytearray(4096)
+        block[32:36] = b"APSB"
+        block[0x2C0:0x2C5] = b"Data\0"
+        struct.pack_into("<H", block, 0x3C4, 0x40)
+        struct.pack_into("<Q", block, 0x108, 0x100)
+        struct.pack_into("<Q", block, 0, apfs_role.fletcher64(block))
+        result = apfs_role.inspect_block(bytes(block))
+        self.assertEqual((result["name"], result["role"], result["unencrypted"]), ("Data", 0x40, False))
+        block[0x3C4] = 0x20
+        with self.assertRaisesRegex(ValueError, "Fletcher"):
+            apfs_role.inspect_block(bytes(block))

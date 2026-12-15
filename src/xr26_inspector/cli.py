@@ -4,7 +4,7 @@ import shlex
 import zipfile
 from pathlib import Path
 
-from . import asset_stage, boot, boot_candidate, components_build, device_check, image_extract, image_mount, ramdisk_deploy, runtime_build, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
+from . import apfs_role, asset_stage, boot, boot_candidate, components_build, device_check, image_extract, image_mount, ramdisk_deploy, runtime_build, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
 from .config import CONFIG, HOME, TARGETS, firmware_folder, load, save, settings
 from .env_check import check
 from .env_check import _which
@@ -34,6 +34,7 @@ MENU = """
   18 System Plan · 校验三份系统镜像与目标卷映射
   19 Volume Check · 只读检查维护环境 APFS 卷布局
   20 Populate Volumes · 从三份镜像填充独立 XR26 卷
+  21 APFS Role Audit · 只读解析保存的卷超级块
   0  退出
 """
 
@@ -120,7 +121,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes"],
+        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
     parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
@@ -141,6 +142,7 @@ def main(argv=None):
     parser.add_argument("--main-image", type=Path, help="iPhone 11 主系统 DMG")
     parser.add_argument("--sys-image", type=Path, help="iPad A12 SystemOS Cryptex DMG")
     parser.add_argument("--app-image", type=Path, help="iPhone 11 AppOS Cryptex DMG")
+    parser.add_argument("--block-file", type=Path, action="append", help="只读审计本地 APFS 卷超级块备份，可重复指定")
     parser.add_argument("--use-built", action="store_true", help="trustcache 使用本工具新构建的八个组件")
     parser.add_argument("--force", action="store_true", help="verify 时忽略缓存")
     parser.add_argument("--execute", action="store_true", help="实际执行设备写入或引导（默认 dry-run）")
@@ -151,7 +153,7 @@ def main(argv=None):
     menu = args.action == "menu"
     actions = {
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes", "21": "apfs-role-audit",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -163,7 +165,7 @@ def main(argv=None):
                 if choice == "0":
                     return 0
                 if choice not in actions:
-                    print("请输入 0 至 20")
+                    print("请输入 0 至 21")
                     continue
                 action = actions[choice]
 
@@ -240,6 +242,15 @@ def main(argv=None):
                 print(f"设备卷布局检查 {'通过' if result['layout_valid'] else '失败'}，XR26 卷: {result['target_volumes']}")
                 if not result["layout_valid"]:
                     raise ValueError("; ".join(result["issues"]))
+            elif action == "apfs-role-audit":
+                paths = args.block_file or [ask_path("本地 APFS 超级块备份文件")]
+                records = [apfs_role.inspect_file(path) for path in paths]
+                cfg = settings(CONFIG)
+                if cfg:
+                    save(Path(cfg["workspace"]) / "xr26-inspector" / "apfs-role-audit.json",
+                         {"read_only": True, "blocks": records})
+                for record in records:
+                    print(f"{record['name']}: role=0x{record['role']:x}, unencrypted={record['unencrypted']}, checksum_valid=True")
             elif action == "adopt":
                 target = args.existing_bundle or ask_path("已有启动包目录 (包含 boot.sh)")
                 adopt_bundle(CONFIG, target)

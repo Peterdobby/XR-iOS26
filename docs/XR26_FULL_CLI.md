@@ -45,6 +45,8 @@ After the maintenance environment is reachable, `volume-check` reads device iden
 
 `populate-volumes` plans the first installation stage without device writes. With `--execute`, it is designed to create and fill only three XR26 volumes, preserving native volume contents and positions. It checks a read-only layout before writing, streams each image, reads the stream back for SHA-384 comparison, syncs its tree, and records resume markers on the XR26 volumes. This execute path has only simulated SSH tests and must not be considered device-validated. Later Preboot and Data-role work is outside this stage.
 
+`apfs-role-audit --block-file /path/to/local-backup.bin` checks the APSB magic and Fletcher-64 checksum, then prints the saved name, role and encryption flag. It does not discover live physical block addresses or change a role.
+
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.
