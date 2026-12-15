@@ -32,6 +32,7 @@ An already installed iPhone XR can import its verified boot bundle with:
 ```
 
 `adopt` now verifies the size and SHA-256 of every file listed in the bundle's `readback.json`. Existing local V58 bundles invoke scripts from a separate project through absolute paths. That dependency must be packaged before this launcher can work on a clean Mac.
+`audit-boot-lineage` can trace a locally supplied boot source package through its saved predecessor reports without reading or distributing firmware. The current V58 chain has 46 recorded stages back to `xr26-candidate`; this explains why a fresh boot source still needs its builder logic migrated into the repository.
 `install` checks the selected boot package's TrustCache v2 payload. The older V58 package lacks the CDHashes of the staged camera pair, so that direct combination is rejected. `full` uses the newly built candidate TrustCache and checks all eight signed binaries before any device stage.
 
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` generates a separate local TrustCache v2 and IM4P candidate. It verifies the IM4P payload by extracting it again and records the input and output hashes. This command leaves the V58 boot package untouched. A candidate TrustCache is not a bootable package and does not satisfy `install`.
