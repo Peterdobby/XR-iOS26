@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -142,6 +143,9 @@ def deploy_fixes(
             path = Path(rel)
             if path.is_absolute() or ".." in path.parts or not path.parts or path.parts[0] == ".":
                 problems.append(f"资产路径越界: {rel}")
+                continue
+            if not re.fullmatch(r"[A-Za-z0-9_./+,-]+", rel):
+                problems.append(f"资产路径含远端命令或 mtree 不支持的字符: {rel}")
                 continue
             fp = stage_dir / path
             if not fp.is_file():

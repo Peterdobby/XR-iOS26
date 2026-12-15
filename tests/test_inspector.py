@@ -87,6 +87,15 @@ class InspectorTests(unittest.TestCase):
         self.assertIn(str(stage / "System/missing"), result["missing"])
         self.assertFalse(result["complete"])
 
+    def test_stage_manifest_rejects_remote_shell_metacharacters(self):
+        stage = self.root / "h11_stage"
+        stage.mkdir()
+        (stage / "manifest.json").write_text(json.dumps({"files": [[
+            "System/Library/evil';touch /tmp/x;#", 1, "0644"]]}))
+        result = cli.ramdisk_deploy.deploy_fixes(tccd_dir=self.root, include_h11_stages=("h11_stage",))
+        self.assertFalse(result["complete"])
+        self.assertTrue(any("不支持的字符" in problem for problem in result["problems"]))
+
     def test_boot_bundle_hash_validation(self):
         bundle = self.root / "boot-bundle"
         bundle.mkdir()
