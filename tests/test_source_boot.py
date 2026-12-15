@@ -19,12 +19,13 @@ class SourceBootTests(unittest.TestCase):
             source_boot.selected_identity({"BuildIdentities": [base, base]}, "n841ap")
 
     def test_accepts_equivalent_a12_donor_boards(self):
-        def identity(board):
+        def identity(board, extra):
             return {"Info": {"DeviceClass": board, "Variant": "Customer Erase Install (IPSW)"},
                     "Manifest": {"KernelCache": {"Info": {"Path": "kernelcache"},
-                                                   "Digest": b"same"}}}
-        selected = source_boot.selected_identity({"BuildIdentities": [identity("j210ap"), identity("j217ap")]},
-                                                 source_boot.BOARD["ipad"])
+                                                   "Digest": b"same"}, "board-extra": extra}}
+        selected = source_boot.selected_identity({"BuildIdentities": [identity("j210ap", b"a"),
+                                                                         identity("j217ap", b"b")]},
+                                                 source_boot.BOARD["ipad"], ("KernelCache",))
         self.assertEqual(selected["Info"]["DeviceClass"], "j210ap")
 
     def test_extract_manifest_digest_and_unpack_resume(self):
