@@ -35,6 +35,8 @@ When all three IPSWs share a directory, the CLI looks for `work/tccd-debug`, `wo
 
 With a configured existing boot bundle, add `--img4-tool /path/to/img4` to prepare a separate TrustCache candidate for the new binaries. `install --use-built` selects these new binaries and staged assets, then checks their CDHashes against the actual boot bundle. The candidate alone does not satisfy this check.
 
+`boot-candidate` assembles the validated V58 raw payload files with the new TrustCache into a local draft. It deliberately excludes ticketed images and the launcher, so it cannot be passed to `boot` or `install` as a finished package.
+
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.

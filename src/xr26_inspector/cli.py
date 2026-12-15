@@ -4,7 +4,7 @@ import shlex
 import zipfile
 from pathlib import Path
 
-from . import asset_stage, boot, components_build, device_check, image_extract, image_mount, ramdisk_deploy, runtime_build, trustcache
+from . import asset_stage, boot, boot_candidate, components_build, device_check, image_extract, image_mount, ramdisk_deploy, runtime_build, trustcache
 from .config import CONFIG, HOME, TARGETS, firmware_folder, load, save, settings
 from .env_check import check
 from .env_check import _which
@@ -29,6 +29,7 @@ MENU = """
   13 Build Components · 对 4 个系统组件弱链接并重签
   14 Extract Image · 从本地 IPSW 提取并校验 OS 镜像
   15 Prepare Offline · 提取、只读挂载并构建本地兼容产物
+  16 Boot Candidate · 组装不含票据的离线启动候选文件
   0  退出
 """
 
@@ -110,7 +111,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline"],
+        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
     parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
@@ -137,7 +138,7 @@ def main(argv=None):
     menu = args.action == "menu"
     actions = {
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -149,7 +150,7 @@ def main(argv=None):
                 if choice == "0":
                     return 0
                 if choice not in actions:
-                    print("请输入 0 至 15")
+                    print("请输入 0 至 16")
                     continue
                 action = actions[choice]
 
@@ -182,6 +183,14 @@ def main(argv=None):
                     Path(cfg["workspace"]) / "xr26-inspector" / ("trustcache-built-candidate" if args.use_built else "trustcache-candidate"),
                     ipsw_path, img4_path, force=args.force)
                 print(f"候选 TrustCache 已校验，新增 {len(result['added'])} 项，复用={result['reused']}。尚未生成启动包。")
+            elif action == "boot-candidate":
+                cfg = settings(CONFIG)
+                root = Path(cfg["workspace"]) / "xr26-inspector"
+                source_bundle = boot.resolve_boot_script(cfg, args.existing_bundle).parent
+                result = boot_candidate.create_candidate(source_bundle,
+                    root / "trustcache-built-candidate", root / "boot-candidate-v59",
+                    built_binary_sources(cfg))
+                print(f"已组装 {len(result['files'])} 个离线候选文件。未封装设备票据，也没有可执行 boot.sh。")
             elif action == "adopt":
                 target = args.existing_bundle or ask_path("已有启动包目录 (包含 boot.sh)")
                 adopt_bundle(CONFIG, target)

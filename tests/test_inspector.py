@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import asset_stage, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, trustcache
+from xr26_inspector import asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, trustcache
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -286,3 +286,32 @@ class InspectorTests(unittest.TestCase):
         self.assertEqual(result["total_files"], 9)
         with self.assertRaisesRegex(ValueError, "构建产物列表不完整"):
             cli.ramdisk_deploy.deploy_fixes(binary_overrides={"l8keychain.dylib": binaries["l8keychain.dylib"]})
+
+    def test_boot_candidate_remains_nonbootable(self):
+        import hashlib
+        source = self.root / "source-bundle"
+        source.mkdir()
+        (source / "boot.sh").write_text("#!/bin/sh\nexit 0\n")
+        payloads = {"RestoreTrustCache.bin": b"old-bin", "RestoreTrustCache.im4p": b"old-im4p"}
+        for name, data in payloads.items():
+            (source / name).write_bytes(data)
+        (source / "readback.json").write_text(json.dumps({"offline_verified": True, "files": {
+            name: {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+            for name, data in payloads.items()}}))
+        tc = self.root / "tc"
+        tc.mkdir()
+        (tc / "RestoreTrustCache.bin").write_bytes(b"new-bin")
+        (tc / "RestoreTrustCache.im4p").write_bytes(b"new-im4p")
+        (tc / "candidate.json").write_text(json.dumps({"offline_payload_verified": True,
+            "boot_package_created": False, "sha256": {
+                "bin": hashlib.sha256(b"new-bin").hexdigest(),
+                "im4p": hashlib.sha256(b"new-im4p").hexdigest()}}))
+        with patch.object(boot_candidate, "missing_cdhashes", return_value=[]):
+            result = boot_candidate.create_candidate(source, tc, self.root / "candidate-bundle", {})
+        self.assertFalse(result["offline_verified"])
+        self.assertEqual((self.root / "candidate-bundle/RestoreTrustCache.bin").read_bytes(), b"new-bin")
+        self.assertFalse((self.root / "candidate-bundle/boot.sh").exists())
+        (self.root / "candidate-bundle/boot.sh").write_text("stale")
+        with patch.object(boot_candidate, "missing_cdhashes", return_value=[]):
+            with self.assertRaisesRegex(ValueError, "意外文件"):
+                boot_candidate.create_candidate(source, tc, self.root / "candidate-bundle", {})

@@ -51,6 +51,8 @@ The command now checks the mounted image SHA-384 against the selected iPad IPSW'
 `./xr26.sh prepare-offline --image-path /path/to/verified/ipad-os.dmg` runs IPSW checks, compiles the four runtime libraries, uses a read-only image mount to build the four weak-linked components, and stages A12 data assets. Omit `--image-path` to extract and decrypt the selected iPad IPSW first. A mount created by the command is detached afterward. It does not produce a bootable package or write to a device.
 Supplying `--img4-tool` also builds the separate offline TrustCache candidate when an existing boot bundle is configured. `install --use-built` previews the freshly built eight binaries and staged assets against the selected boot bundle. The current V58 bundle rejects all eight new CDHashes, so installation remains blocked.
 
+`./xr26.sh boot-candidate` copies the 13 validated V58 boot payload files into a separate local candidate, replacing the TrustCache payload with the one built from the eight new binaries. It does not copy the old device ticket or `boot.sh`, and it marks the result as not bootable. The current candidate contains all eight required CDHashes, but it cannot be selected by `boot` or `install`.
+
 Run `./xr26.sh device` while the phone is booted normally and connected over USB to read its model, iOS version and build. It writes a local `device-baseline.json` with a hash of the device identifier and exits with an error if the expected XR 18.7.12 baseline cannot be confirmed. A paired host is required for this read-only check.
 
 No Apple firmware, signing tickets, or device-bound boot images are included in this repository.
