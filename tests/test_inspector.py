@@ -612,5 +612,9 @@ class InspectorTests(unittest.TestCase):
         after_records = [dict(slot=slot, physical_block=address, **apfs_role.inspect_block(changed[address]))
                          for slot, address in ((2, 100), (12, 200))]
         with patch.object(role_plan.ContainerReader, "volumes", return_value=after_records):
-            with self.assertRaisesRegex(ValueError, "Data 角色"):
-                role_plan.plan_live(lambda address: changed[address], self.root / "bad-role")
+            partial = role_plan.plan_live(lambda address: changed[address], self.root / "live-role")
+        self.assertTrue(partial["partially_applied"])
+        self.assertEqual(partial["write_order"], ["Data"])
+        with patch.object(role_plan.ContainerReader, "volumes", return_value=after_records):
+            with self.assertRaisesRegex(ValueError, "缺少先前备份"):
+                role_plan.plan_live(lambda address: changed[address], self.root / "no-backup")

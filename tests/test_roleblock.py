@@ -24,7 +24,9 @@ class RoleBlockHostTests(unittest.TestCase):
             struct.pack_into("<Q", block, 0, fletcher64(block))
             image.write_bytes(block)
             subprocess.run(["clang", "-Wall", "-Wextra", "-Werror",
-                            f'-DXR26_ROLEBLOCK_DEVICE="{image}"', str(source), "-o", str(executable)], check=True)
+                            f'-DXR26_ROLEBLOCK_DEVICE="{image}"', str(source),
+                            "-framework", "IOKit", "-framework", "CoreFoundation",
+                            "-o", str(executable)], check=True)
             arguments = [str(executable), "set", "0", "Data", "0x40", "0x00"]
             wrong = subprocess.run(arguments + ["0" * 64], capture_output=True)
             self.assertNotEqual(wrong.returncode, 0)

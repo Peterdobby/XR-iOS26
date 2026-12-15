@@ -61,6 +61,8 @@ After the maintenance environment is reachable, `volume-check` reads device iden
 
 `boot-maintenance-candidate` performs an offline hash and ticket-metadata check. `--execute --loader /path/to/usbliter8ctl --irecovery-tool /path/to/irecovery` additionally requires a single matching pwned-DFU XR and an ApNonce matching the saved ticket before RAM upload. It has dry-run and parser tests but no live boot record.
 
+`apply-data-role` runs a read-only live plan by default. With `--execute`, it requires the new helper's version and ECID responses, no mounted internal APFS volumes, fresh byte-exact local backups, and matching before-block hashes. It writes the two roles in order and verifies after-blocks and unrelated volumes. A simulated interrupted run resumed after the first role change; the XR write path remains untested.
+
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.

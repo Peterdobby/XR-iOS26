@@ -36,8 +36,9 @@ def build_helper(source_dir: Path, output_dir: Path, *, force: bool = False) -> 
         return {**old, "reused": True}
     temporary = output.with_name(output.name + ".building")
     try:
-        subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios12.0",
+        subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios18.0",
                         "-isysroot", sdk, "-O2", "-Wall", "-Wextra", "-Werror", "-Wl,-no_uuid",
+                        "-framework", "IOKit", "-framework", "CoreFoundation",
                         str(source), "-o", str(temporary)], check=True)
         subprocess.run([ldid, "-S" + str(entitlements), str(temporary)], check=True)
         actual_entitlements = plistlib.loads(subprocess.check_output([ldid, "-e", str(temporary)]))

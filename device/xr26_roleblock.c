@@ -1,5 +1,7 @@
 /* Read or update one hash-pinned APFS volume superblock on an XR maintenance ramdisk. */
 #include <CommonCrypto/CommonDigest.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -44,6 +46,37 @@ static int read_exact(int fd, unsigned char *buffer, uint64_t block_number) {
     return pread(fd, buffer, BLOCK_SIZE, offset) == BLOCK_SIZE ? 0 : -1;
 }
 
+static int print_identity(void) {
+    io_registry_entry_t root = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/");
+    if (!root) return 20;
+    CFTypeRef ecid = IORegistryEntryCreateCFProperty(root, CFSTR("unique-chip-id"), kCFAllocatorDefault, 0);
+    CFTypeRef target = IORegistryEntryCreateCFProperty(root, CFSTR("target-type"), kCFAllocatorDefault, 0);
+    IOObjectRelease(root);
+    if (!ecid || CFGetTypeID(ecid) != CFDataGetTypeID() || CFDataGetLength(ecid) != 8 || !target) {
+        if (ecid) CFRelease(ecid);
+        if (target) CFRelease(target);
+        return 21;
+    }
+    const UInt8 *bytes = CFDataGetBytePtr((CFDataRef)ecid);
+    int valid = 0;
+    if (CFGetTypeID(target) == CFDataGetTypeID()) {
+        const UInt8 *name = CFDataGetBytePtr((CFDataRef)target);
+        valid = CFDataGetLength((CFDataRef)target) >= 4 && memcmp(name, "N841", 4) == 0;
+    } else if (CFGetTypeID(target) == CFStringGetTypeID()) {
+        char name[32];
+        valid = CFStringGetCString((CFStringRef)target, name, sizeof(name), kCFStringEncodingUTF8) &&
+                strncmp(name, "N841", 4) == 0;
+    }
+    if (valid) {
+        printf("ECID_RAW:");
+        for (int i = 0; i < 8; i++) printf("%02X", bytes[i]);
+        puts(" TARGET:N841");
+    }
+    CFRelease(ecid);
+    CFRelease(target);
+    return valid ? 0 : 22;
+}
+
 static int expected_hash_matches(const unsigned char *block, const char *hex) {
     if (strlen(hex) != 64) return 0;
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
@@ -58,6 +91,11 @@ static int expected_hash_matches(const unsigned char *block, const char *hex) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "version")) {
+        puts("XR26_ROLEBLOCK_HASH_GUARD_V1");
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "identity")) return print_identity();
     if ((argc != 3 && argc != 7) ||
         (strcmp(argv[1], "read") && strcmp(argv[1], "set"))) {
         fprintf(stderr, "usage: %s read block | set block verified-name old-role new-role before-sha256\n", argv[0]);

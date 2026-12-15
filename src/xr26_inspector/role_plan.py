@@ -69,8 +69,25 @@ def plan_live(read_block, output_dir: Path) -> dict:
         raise ValueError("APFS 卷超级块在扫描后发生变化")
     state = (native_record["role"], xr26_record["role"])
     data_roles = [record["name"] for record in records if record["role"] == 0x40]
-    if data_roles != (["Data"] if state == (0x40, 0x20) else ["XR26-Data"]):
+    expected_roles = ({(0x40, 0x20): ["Data"],
+                       (0x40, 0x40): ["Data", "XR26-Data"],
+                       (0x00, 0x40): ["XR26-Data"]}).get(state)
+    if data_roles != expected_roles:
         raise ValueError(f"Data 角色卷数量或名称异常: {data_roles}")
+    if state == (0x40, 0x40):
+        native_backup = output_dir / "Data-before.bin"
+        xr26_backup = output_dir / "XR26-Data-before.bin"
+        if not native_backup.is_file() or not xr26_backup.is_file():
+            raise ValueError("双 Data 角色中间态缺少先前备份")
+        prior = plan_native_data(native_backup.read_bytes(), xr26_backup.read_bytes())
+        if (hashlib.sha256(native).hexdigest() != prior["changes"]["Data"]["before_sha256"]
+                or hashlib.sha256(xr26).hexdigest() != prior["changes"]["XR26-Data"]["after_sha256"]):
+            raise ValueError("双 Data 角色中间态与已保存计划不匹配")
+        prior.update(partially_applied=True, write_order=["Data"], physical_blocks_verified=True,
+                     device_ecid_verified=False, blocks={"Data": native_record, "XR26-Data": xr26_record},
+                     backups={"Data": str(native_backup), "XR26-Data": str(xr26_backup)})
+        save(output_dir / "data-role-live-plan.json", prior)
+        return prior
     if state == (0x00, 0x40):
         output_dir.mkdir(parents=True, exist_ok=True)
         report = {"already_applied": True, "device_write_performed": False,
