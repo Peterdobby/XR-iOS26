@@ -39,3 +39,11 @@ def settings(path: Path) -> dict:
                     for k in (*TARGETS, "workspace")):
         raise ValueError(f"配置无效 {path}，请通过菜单 2 重新配置")
     return data
+
+
+def firmware_folder(config: dict) -> Path:
+    """Locate a shared parent for the three selected local IPSWs."""
+    folders = {Path(config[key]).resolve().parent for key in TARGETS}
+    if len(folders) != 1:
+        raise ValueError("三份 IPSW 不在同一目录，请显式指定暂存、SSH 密钥和维护启动包路径")
+    return folders.pop()

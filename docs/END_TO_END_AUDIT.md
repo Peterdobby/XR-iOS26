@@ -2,7 +2,7 @@
 
 ## Conclusion
 
-The repository does not currently provide a verified install from a stock iPhone XR running iOS 18.7.12. `full` checks IPSW archives, builds four compatibility libraries and counts files in a previously populated workspace. It does not build a system volume, a boot bundle, patched components, or a trust cache. Device commands still default to paths under `/Volumes/iOSProjects/XR-iOS26` and require artifacts made by other scripts.
+The repository does not currently provide a verified install from a stock iPhone XR running iOS 18.7.12. `full` checks IPSW archives, builds four compatibility libraries and counts files in a previously populated workspace. It does not build a system volume, a boot bundle, patched components, or a trust cache. The CLI now derives its default artifact paths from the configured IPSW directory, while still requiring artifacts made by other scripts.
 
 ## Evidence reviewed
 

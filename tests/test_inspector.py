@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from xr26_inspector import asset_stage, cli, firmware_audit as fw
-from xr26_inspector.config import TARGETS, settings
+from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
 class InspectorTests(unittest.TestCase):
@@ -37,6 +37,14 @@ class InspectorTests(unittest.TestCase):
         self.config["xr"] = self.config["ipad"]
         with self.assertRaises(ValueError):
             fw.audit(self.config, self.log)
+
+    def test_firmware_folder(self):
+        self.assertEqual(firmware_folder(self.config), self.root)
+        other = self.root / "other"
+        other.mkdir()
+        self.config["phone"] = str(other / "phone.ipsw")
+        with self.assertRaisesRegex(ValueError, "同一目录"):
+            firmware_folder(self.config)
 
     def test_crc_failure(self):
         path = Path(self.config["xr"])

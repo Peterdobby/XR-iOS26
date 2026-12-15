@@ -68,7 +68,10 @@ def resolve_boot_script(config: dict, explicit: Path | None = None) -> Path:
         return validate_bundle(Path(adopted))
     ws = config.get("workspace")
     if ws:
-        for base in (Path(ws) / "artifacts/ram-tests", Path(ws)):
+        bases = [Path(ws) / "artifacts/ram-tests", Path(ws)]
+        if config.get("xr"):
+            bases.insert(0, Path(config["xr"]).expanduser().resolve().parent / "artifacts/ram-tests")
+        for base in bases:
             found = find_latest_boot_script(base)
             if found:
                 return validate_bundle(found.parent)

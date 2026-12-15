@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 
 from . import asset_stage, boot, ramdisk_deploy, runtime_build
-from .config import CONFIG, HOME, TARGETS, save, settings
+from .config import CONFIG, HOME, TARGETS, firmware_folder, save, settings
 from .env_check import check
 from .firmware_audit import audit, discover, inventory
 from .logging_utils import setup
@@ -130,13 +130,17 @@ def main(argv=None):
                 target = args.existing_bundle or ask_path("已有启动包目录 (包含 boot.sh)")
                 adopt_bundle(CONFIG, target)
             elif action == "ramdisk":
+                cfg = settings(CONFIG)
+                ramdisk_script = args.ramdisk_boot or firmware_folder(cfg) / "artifacts/ram-tests/xr26-role-maintenance-v12k/boot.sh"
                 do_exec = args.execute or (menu and ask_yes("确认设备已进入 pwned DFU 并实际引导 v12k SSH Ramdisk？"))
-                rc = ramdisk_deploy.boot_ssh_ramdisk(boot_sh=args.ramdisk_boot or ramdisk_deploy.DEFAULT_RAMDISK_BOOT,
+                rc = ramdisk_deploy.boot_ssh_ramdisk(boot_sh=ramdisk_script,
                                                     serial=args.serial if do_exec else None, execute=do_exec)
                 print(f"Ramdisk 引导返回码: {rc}")
             elif action == "install":
-                stage = args.staging_dir or ramdisk_deploy.DEFAULT_TCCD_DIR
-                key = args.ssh_key or ramdisk_deploy.DEFAULT_SSH_KEY
+                cfg = settings(CONFIG)
+                root = firmware_folder(cfg) if not (args.staging_dir and args.ssh_key) else None
+                stage = args.staging_dir or root / "work/tccd-debug"
+                key = args.ssh_key or root / "work/ram-tests/private/control_ssh_rsa"
                 preview = ramdisk_deploy.deploy_fixes(tccd_dir=stage, ssh_key=key, dry_run=True)
                 print(f"待写入检查: 二进制/动态库={preview['binaries_ready']}, A12 资产={preview['stage_assets_ready']}, 总计={preview['total_files']} 文件")
                 if not preview["complete"]:
@@ -175,7 +179,7 @@ def main(argv=None):
                     staged = asset_stage.stage_h11_assets(root, output)
                     print(f"已从 {root} 暂存 {staged['count']} 个 A12 数据资产。请独立核对挂载镜像的 IPSW 来源。")
                 if action == "full":
-                    preview = ramdisk_deploy.deploy_fixes(tccd_dir=args.staging_dir or ramdisk_deploy.DEFAULT_TCCD_DIR, dry_run=True)
+                    preview = ramdisk_deploy.deploy_fixes(tccd_dir=args.staging_dir or firmware_folder(config) / "work/tccd-debug", dry_run=True)
                     print(f"固件校验完成。当前工作区有 {preview['total_files']} 个暂存文件，完整性检查 {'通过' if preview['complete'] else '未通过'}。full 尚未构建系统卷、启动包或执行安装。")
             if not menu:
                 return 0
