@@ -1,4 +1,5 @@
 import json
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -33,6 +34,15 @@ class FakeRemote:
 
 
 class PrebootPrepareTests(unittest.TestCase):
+    def test_systemos_copy_shell_script_parses(self):
+        captured = []
+        class Capture:
+            def run(self, command, **_):
+                captured.append(command)
+                return "XR26_SYSOS_COPY_OK"
+        preboot_prepare._copy_sysos(Capture())
+        subprocess.run(["sh", "-n", "-c", captured[0]], check=True)
+
     def test_preboot_stage_uses_verified_sources_and_unmounts(self):
         remote = FakeRemote()
         volumes = {**system_deploy.EXPECTED_DEVICES, "Preboot": "/dev/disk1s6"}
