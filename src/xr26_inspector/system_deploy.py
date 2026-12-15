@@ -77,6 +77,13 @@ class USBRemote:
                                + process.stderr.decode(errors="replace"))
         return process.stdout.decode(errors="replace")
 
+    def run_bytes(self, command: str, timeout: int = 60) -> bytes:
+        process = subprocess.run(["ssh", *self.options, command], capture_output=True, timeout=timeout)
+        if process.returncode:
+            raise RuntimeError(f"维护环境命令失败 ({process.returncode}): {command}\n"
+                               + process.stderr.decode(errors="replace"))
+        return process.stdout
+
     def read_block(self, address: int) -> bytes:
         if address < 0:
             raise ValueError("负数 APFS 块地址")

@@ -75,6 +75,8 @@ After the maintenance environment is reachable, `volume-check` reads device iden
 
 `prepare-data` is an earlier maintenance step. The execute branch creates `XR26-Data` only after checking the `XR26-System` completion marker, confirms its nonencrypted `0x20` role, copies `/private/var_template` or `/private/var` from the new system volume, unmounts and checks the new filesystem. It has simulated tests and no live execution record.
 
+`stage-device-fixes` copies XR-specific camera, ISP, media and audio resources from the phone's native volumes, prepares `CMCapture/D79`, and initializes software Keychain state on the new Data volume. It runs after Preboot preparation and before `apply-data-role`. Its default is a read-only identity/layout check, and its execute branch is not device-tested.
+
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.

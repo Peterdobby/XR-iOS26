@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from . import (asset_stage, boot, boot_candidate, components_build, image_extract,
+from . import (asset_stage, boot, boot_candidate, components_build, device_fixes, image_extract,
                image_mount, maintenance_candidate, preboot_prepare, ramdisk_deploy,
                role_apply, role_helper_build, runtime_build, system_deploy,
                system_plan, ticketed_candidate, trustcache, boot_transport,
@@ -147,7 +147,8 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
     if not preview["complete"]:
         raise ValueError("兼容产物部署清单不完整: " + "; ".join(preview["missing"] + preview["problems"]))
     steps = ["maintenance_ram_upload", "populate_xr26_volumes", "prepare_xr26_data",
-             "prepare_preboot", "apply_data_roles", "deploy_runtime_and_assets", "reboot"]
+             "prepare_preboot", "stage_xr_resources", "apply_data_roles",
+             "deploy_runtime_and_assets", "reboot"]
     state = {"steps": steps, "planned_files": preview["total_files"],
              "maintenance_target_ecid": f"{maintenance_proof['target']['ECID']:016X}",
              "device_write_performed": False, "completed": [], "boot_result": "unknown"}
@@ -169,6 +170,9 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         save(root / "flash-state.json", state)
         preboot_prepare.prepare(remote, maintenance_proof["target"]["ECID"], execute=True)
         state["completed"].append("prepare_preboot")
+        save(root / "flash-state.json", state)
+        device_fixes.stage(remote, maintenance_proof["target"]["ECID"], execute=True)
+        state["completed"].append("stage_xr_resources")
         save(root / "flash-state.json", state)
         role_apply.apply(remote, root / "live-role-plan", maintenance_proof["target"]["ECID"], execute=True)
         state["completed"].append("apply_data_roles")

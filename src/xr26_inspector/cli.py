@@ -4,7 +4,7 @@ import shlex
 import zipfile
 from pathlib import Path
 
-from . import apfs_role, asset_stage, boot, boot_candidate, boot_lineage, boot_transport, components_build, data_prepare, device_check, image_extract, image_mount, maintenance_candidate, preboot_prepare, ramdisk_deploy, role_apply, role_helper_build, role_plan, runtime_build, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check, workflow
+from . import apfs_role, asset_stage, boot, boot_candidate, boot_lineage, boot_transport, components_build, data_prepare, device_check, device_fixes, image_extract, image_mount, maintenance_candidate, preboot_prepare, ramdisk_deploy, role_apply, role_helper_build, role_plan, runtime_build, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check, workflow
 from .config import CONFIG, HOME, TARGETS, firmware_folder, load, save, settings
 from .env_check import check
 from .env_check import _which
@@ -52,6 +52,7 @@ ADVANCED_MENU = """
   29 Prepare Data · 创建并填充非加密 XR26-Data 卷
   30 Prepare Preboot · 从 XR26 cryptex 卷准备原生 Preboot
   31 Audit Boot Lineage · 只读追踪本地启动源包依赖链
+  32 Stage XR Resources · 安装 XR 相机/ISP 与 Keychain 初始化
   0  返回主菜单
 """
 
@@ -138,7 +139,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "make-custom", "flash", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit", "plan-data-role", "build-role-helper", "maintenance-candidate", "finalize-maintenance", "boot-maintenance-candidate", "boot-disk-candidate", "apply-data-role", "prepare-data", "prepare-preboot", "audit-boot-lineage"],
+        choices=["menu", "make-custom", "flash", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit", "plan-data-role", "build-role-helper", "maintenance-candidate", "finalize-maintenance", "boot-maintenance-candidate", "boot-disk-candidate", "apply-data-role", "prepare-data", "prepare-preboot", "audit-boot-lineage", "stage-device-fixes"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
     parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
@@ -184,7 +185,7 @@ def main(argv=None):
     actions = {
         "m": "make-custom", "f": "flash",
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes", "21": "apfs-role-audit", "22": "plan-data-role", "23": "build-role-helper", "24": "maintenance-candidate", "25": "finalize-maintenance", "26": "boot-maintenance-candidate", "27": "boot-disk-candidate", "28": "apply-data-role", "29": "prepare-data", "30": "prepare-preboot", "31": "audit-boot-lineage",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes", "21": "apfs-role-audit", "22": "plan-data-role", "23": "build-role-helper", "24": "maintenance-candidate", "25": "finalize-maintenance", "26": "boot-maintenance-candidate", "27": "boot-disk-candidate", "28": "apply-data-role", "29": "prepare-data", "30": "prepare-preboot", "31": "audit-boot-lineage", "32": "stage-device-fixes",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -462,6 +463,16 @@ def main(argv=None):
                 report = Path(cfg["workspace"]) / "xr26-inspector" / "boot-lineage.json"
                 result = boot_lineage.trace(source_bundle, report)
                 print(f"启动包来源链包含 {result['stage_count']} 个阶段，基础包 {result['base']}。报告: {report}")
+            elif action == "stage-device-fixes":
+                cfg = settings(CONFIG)
+                root = Path(cfg["workspace"]) / "xr26-inspector"
+                proof = boot_transport.validate_maintenance(root / "maintenance-candidate-v12o")
+                key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                do_exec = args.execute or (menu and ask_yes("确认安装 XR 相机/ISP 资源并初始化软件 Keychain？"))
+                with system_deploy.USBRemote(key) as remote:
+                    result = device_fixes.stage(remote, proof["target"]["ECID"], execute=do_exec)
+                save(root / "device-fixes-result.json", result)
+                print(f"XR 资源 {'已写入并回读' if result['device_write_performed'] else '只读检查完成'}。")
             elif action == "adopt":
                 target = args.existing_bundle or ask_path("已有启动包目录 (包含 boot.sh)")
                 adopt_bundle(CONFIG, target)

@@ -62,10 +62,11 @@ class WorkflowTests(unittest.TestCase):
                 workflow.system_deploy, "populate", side_effect=step("volumes")), patch.object(
                 workflow.data_prepare, "prepare", side_effect=step("data")), patch.object(
                 workflow.preboot_prepare, "prepare", side_effect=step("preboot")), patch.object(
+                workflow.device_fixes, "stage", side_effect=step("resources")), patch.object(
                 workflow.role_apply, "apply", side_effect=step("roles")):
             result = workflow.flash(self.config, loader=Path("loader"), irecovery=Path("irecovery"),
                                     ssh_key=Path("key"), execute=True, maintenance_ready=True)
-        self.assertEqual(order, ["identity", "volumes", "data", "preboot", "roles"])
+        self.assertEqual(order, ["identity", "volumes", "data", "preboot", "resources", "roles"])
         self.assertTrue(result["awaiting_pwned_dfu_for_disk_boot"])
         self.assertTrue((self.root / "xr26-inspector/flash-state.json").exists())
 

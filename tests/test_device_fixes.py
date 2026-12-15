@@ -1,0 +1,80 @@
+import unittest
+from unittest.mock import patch
+
+from xr26_inspector import device_fixes
+
+
+class FakeRemote:
+    def __init__(self):
+        self.commands = []
+        self.files = {}
+
+    def run(self, command, data=None, timeout=60):
+        self.commands.append(command)
+        if data is not None and command.startswith("/bin/cat > "):
+            self.files[command.removeprefix("/bin/cat > ")] = data
+        if command == "/sbin/mount":
+            return "/dev/md0 on / (apfs)"
+        if command == "/bin/cat /mnt11/active":
+            return "A" * 96 + "\n"
+        if command.startswith("[ -f /mnt10/Keychains/xra1n-keychain.master"):
+            return "YES" if "/mnt10/Keychains/xra1n-keychain.master" in self.files else "NO"
+        if command.startswith("[ -d /mnt1/"):
+            return "NO"
+        if "--sync-tree" in command:
+            return "FASTCOPY_DONE copied=2 errors=0"
+        return ""
+
+    def run_bytes(self, command, timeout=60):
+        path = command.removeprefix("/bin/cat ")
+        if path == device_fixes.NATIVE_AFPP:
+            return b"afpp"
+        if path.endswith("/ISP.img4") and path.startswith("/mnt11/"):
+            return b"isp"
+        return self.files[path]
+
+
+class DeviceFixesTests(unittest.TestCase):
+    def test_stages_xr_camera_and_keychain_resources(self):
+        remote = FakeRemote()
+        volumes = {"System": "/dev/disk1s1", "Preboot": "/dev/disk1s6",
+                   "XR26-System": "/dev/disk1s9", "XR26-Data": "/dev/disk1s12"}
+        with patch.object(device_fixes, "verify_identity"), patch.object(
+                device_fixes, "_layout", return_value=(volumes, {})):
+            result = device_fixes.stage(remote, 123, execute=True)
+        self.assertTrue(result["camera_resources_ready"])
+        self.assertTrue(result["keychain"]["master_generated"])
+        self.assertEqual(len(remote.files["/mnt10/Keychains/xra1n-keychain.master"]), 32)
+        self.assertTrue(any("CMCapture.framework/D79" in command and "--sync-tree" in command
+                            for command in remote.commands))
+        self.assertTrue(any("--umount /mnt11" in command for command in remote.commands))
+
+    def test_read_only_stage_does_not_mount_or_write(self):
+        remote = FakeRemote()
+        volumes = {"System": "/dev/disk1s1", "Preboot": "/dev/disk1s6",
+                   "XR26-System": "/dev/disk1s9", "XR26-Data": "/dev/disk1s12"}
+        with patch.object(device_fixes, "verify_identity"), patch.object(
+                device_fixes, "_layout", return_value=(volumes, {})):
+            result = device_fixes.stage(remote, 123)
+        self.assertFalse(result["device_write_performed"])
+        self.assertEqual(remote.commands, [])
+
+    def test_missing_native_camera_stops_before_keychain_write(self):
+        remote = FakeRemote()
+        original_run = remote.run
+        def fail_source(command, data=None, timeout=60):
+            if command == f"[ -d {device_fixes.NATIVE_CAMERA} ] && [ -f {device_fixes.NATIVE_AFPP} ]":
+                raise RuntimeError("missing native camera")
+            return original_run(command, data, timeout)
+        remote.run = fail_source
+        volumes = {"System": "/dev/disk1s1", "Preboot": "/dev/disk1s6",
+                   "XR26-System": "/dev/disk1s9", "XR26-Data": "/dev/disk1s12"}
+        with patch.object(device_fixes, "verify_identity"), patch.object(
+                device_fixes, "_layout", return_value=(volumes, {})):
+            with self.assertRaisesRegex(RuntimeError, "missing native camera"):
+                device_fixes.stage(remote, 123, execute=True)
+        self.assertNotIn("/mnt10/Keychains/xra1n-keychain.master", remote.files)
+
+
+if __name__ == "__main__":
+    unittest.main()

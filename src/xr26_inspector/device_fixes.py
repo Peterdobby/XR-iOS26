@@ -1,0 +1,156 @@
+"""Stage XR camera resources and initialize software keychain on new XR26 volumes."""
+from __future__ import annotations
+
+import hashlib
+import os
+import plistlib
+import re
+
+from .role_apply import verify_identity
+from .system_deploy import EXPECTED_DEVICES, _layout
+
+NATIVE_CAMERA = "/mnt1/System/Library/PrivateFrameworks/CMCapture.framework/N841"
+NATIVE_AFPP = "/mnt1/System/Library/Isp/afpp/n841/ispane.afpp"
+SYSTEM_CAMERA = "/mnt9/System/Library/PrivateFrameworks/CMCapture.framework"
+SYSTEM_AFPP = "/mnt9/System/Library/Isp/afpp/n841/ispane.afpp"
+SYSTEM_ISP = "/mnt9/usr/standalone/firmware/FUD/ISP.img4"
+
+
+def _copy_tree(remote, source: str, destination: str) -> None:
+    result = remote.run(f"/usr/local/bin/xr26_fastcopy --sync-tree {source} {destination}", timeout=7200)
+    if not re.search(r"\berrors=0\b", result):
+        raise ValueError(f"XR 原生资源复制未报告零错误: {destination}")
+
+
+def _initialize_keychain(remote) -> dict:
+    remote.run("/bin/mkdir -p /mnt10/root/Library /mnt10/Keychains/xra1n-keychain-blobs")
+    remote.run("/bin/cat > /mnt9/usr/lib/.xra1n-keychain", b"1\n")
+    remote.run("/bin/cat > /mnt10/root/Library/.xra1n-keychain", b"1\n")
+    master = "/mnt10/Keychains/xra1n-keychain.master"
+    exists = remote.run(f"[ -f {master} ] && echo YES || echo NO").strip()
+    if exists not in ("YES", "NO"):
+        raise ValueError("无法判断 Keychain 主密钥状态")
+    generated = exists == "NO"
+    expected = os.urandom(32) if generated else remote.run_bytes(f"/bin/cat {master}")
+    if len(expected) != 32:
+        raise ValueError("Keychain 主密钥长度错误")
+    if generated:
+        remote.run(f"/bin/cat > {master}", expected)
+    if remote.run_bytes(f"/bin/cat {master}") != expected:
+        raise ValueError("Keychain 主密钥回读不符")
+    remote.run("/usr/sbin/chown 64:0 /mnt10/Keychains /mnt10/Keychains/xra1n-keychain.master "
+               "/mnt10/Keychains/xra1n-keychain-blobs")
+    remote.run("/bin/chmod 0755 /mnt10/Keychains && /bin/chmod 0600 /mnt10/Keychains/xra1n-keychain.master "
+               "&& /bin/chmod 0700 /mnt10/Keychains/xra1n-keychain-blobs")
+    remote.run("/bin/chmod 0644 /mnt9/usr/lib/.xra1n-keychain /mnt10/root/Library/.xra1n-keychain")
+    system_spec = (". type=dir\n"
+                   "  .xra1n-keychain type=file uid=0 gid=0 mode=0644 size=2\n"
+                   "..\n").encode()
+    remote.run("/usr/sbin/mtree -U -e -p /mnt9/usr/lib >/dev/null", system_spec)
+    if remote.run("/usr/sbin/mtree -e -p /mnt9/usr/lib", system_spec).strip():
+        raise ValueError("系统 Keychain 标记权限校验失败")
+    spec = ("/set type=file uid=0 gid=0 mode=0644\n"
+            ". type=dir\n"
+            "root type=dir uid=0 gid=0 mode=0750\n"
+            "  Library type=dir uid=0 gid=0 mode=0755\n"
+            "    .xra1n-keychain size=2\n"
+            "  ..\n"
+            "..\n"
+            "Keychains type=dir uid=64 gid=0 mode=0755\n"
+            "  xra1n-keychain.master uid=64 gid=0 mode=0600 size=32\n"
+            "  xra1n-keychain-blobs type=dir uid=64 gid=0 mode=0700\n"
+            "  ..\n"
+            "..\n"
+            "..\n").encode()
+    remote.run("/usr/sbin/mtree -U -e -p /mnt10 >/dev/null", spec)
+    if remote.run("/usr/sbin/mtree -e -p /mnt10", spec).strip():
+        raise ValueError("Keychain 文件权限与大小校验失败")
+    return {"master_generated": generated, "master_sha256": hashlib.sha256(expected).hexdigest()}
+
+
+def _enable_camera_services(remote) -> list[str]:
+    directory = "/mnt10/db/com.apple.xpc.launchd"
+    names = ("com.apple.applecamerad", "com.apple.cameracaptured", "com.apple.dietapplecamerad")
+    changed = []
+    for filename in ("disabled.plist", "disabled.501.plist"):
+        path = directory + "/" + filename
+        if remote.run(f"[ -f {path} ] && echo YES || echo NO").strip() != "YES":
+            continue
+        raw = remote.run_bytes(f"/bin/cat {path}")
+        content = plistlib.loads(raw)
+        if not isinstance(content, dict):
+            raise ValueError(f"相机服务禁用清单格式错误: {filename}")
+        if any(name in content for name in names):
+            for name in names:
+                content.pop(name, None)
+            updated = plistlib.dumps(content, fmt=plistlib.FMT_XML, sort_keys=True)
+            spec = (". type=dir\n" + f"  {filename} type=file uid=0 gid=0 mode=0644 flags=none\n" + "..\n").encode()
+            remote.run(f"/usr/sbin/mtree -U -e -p {directory} >/dev/null", spec)
+            remote.run(f"/bin/cat > {path}", updated)
+            if plistlib.loads(remote.run_bytes(f"/bin/cat {path}")) != content:
+                raise ValueError(f"相机服务禁用清单回读不符: {filename}")
+            changed.append(filename)
+    return changed
+
+
+def stage(remote, expected_ecid: int, *, execute: bool = False) -> dict:
+    verify_identity(remote, expected_ecid)
+    volumes, _ = _layout(remote)
+    if volumes.get("System") != "/dev/disk1s1" or volumes.get("Preboot") != "/dev/disk1s6":
+        raise ValueError("XR 原生 System/Preboot 卷位置不符")
+    if volumes.get("XR26-System") != EXPECTED_DEVICES["XR26-System"] or volumes.get("XR26-Data") != "/dev/disk1s12":
+        raise ValueError("XR26-System/Data 卷位置不符")
+    result = {"device_ecid_verified": True, "device_write_performed": False}
+    if not execute:
+        return result
+    if re.search(r"/dev/disk1s\d+", remote.run("/sbin/mount")):
+        raise ValueError("内部 APFS 卷仍已挂载")
+    mounted = []
+    try:
+        for device, mount, readonly in (("/dev/disk1s1", "/mnt1", True),
+                                        ("/dev/disk1s6", "/mnt11", True),
+                                        ("/dev/disk1s9", "/mnt9", False),
+                                        ("/dev/disk1s12", "/mnt10", False)):
+            remote.run(f"/sbin/mount_apfs {'-o ro ' if readonly else ''}{device} {mount}", timeout=120)
+            mounted.append(mount)
+        remote.run(f"[ -d {NATIVE_CAMERA} ] && [ -f {NATIVE_AFPP} ]")
+        active = remote.run("/bin/cat /mnt11/active").strip()
+        if not re.fullmatch(r"[0-9A-Fa-f]{96}", active):
+            raise ValueError("原生 Preboot active 哈希无效")
+        original_isp = f"/mnt11/{active}/usr/standalone/firmware/FUD/ISP.img4"
+        remote.run(f"[ -f {original_isp} ]")
+        _copy_tree(remote, NATIVE_CAMERA, SYSTEM_CAMERA + "/N841")
+        _copy_tree(remote, NATIVE_CAMERA, SYSTEM_CAMERA + "/D79")
+        camera_spec = (". type=dir uid=0 gid=0 mode=0755\n"
+                       "  AVCaptureSession.plist type=file uid=0 gid=0 mode=0644\n"
+                       "  CameraSetup.plist type=file uid=0 gid=0 mode=0644\n"
+                       "..\n").encode()
+        remote.run(f"/usr/sbin/mtree -U -e -p {SYSTEM_CAMERA}/D79 >/dev/null", camera_spec)
+        if remote.run(f"/usr/sbin/mtree -e -p {SYSTEM_CAMERA}/D79", camera_spec).strip():
+            raise ValueError("CMCapture/D79 文件权限校验失败")
+        for rel in ("System/Library/Frameworks/MediaToolbox.framework/N841",
+                    "System/Library/PrivateFrameworks/ACTFramework.framework/N841",
+                    "System/Library/PrivateFrameworks/MediaExperience.framework/N841",
+                    "System/Library/Audio/Tunings/N841"):
+            if remote.run(f"[ -d /mnt1/{rel} ] && echo YES || echo NO").strip() == "YES":
+                _copy_tree(remote, "/mnt1/" + rel, "/mnt9/" + rel)
+        remote.run("/bin/mkdir -p /mnt9/System/Library/Isp/afpp/n841 /mnt9/usr/standalone/firmware/FUD")
+        afpp = remote.run_bytes(f"/bin/cat {NATIVE_AFPP}")
+        isp = remote.run_bytes(f"/bin/cat {original_isp}", timeout=120)
+        remote.run(f"/bin/cat > {SYSTEM_AFPP}", afpp)
+        remote.run(f"/bin/cat > {SYSTEM_ISP}", isp)
+        if remote.run_bytes(f"/bin/cat {SYSTEM_AFPP}") != afpp or remote.run_bytes(f"/bin/cat {SYSTEM_ISP}", timeout=120) != isp:
+            raise ValueError("XR ISP 资源回读不符")
+        remote.run(f"[ -f {SYSTEM_CAMERA}/D79/AVCaptureSession.plist ] && "
+                   f"[ -f {SYSTEM_CAMERA}/D79/CameraSetup.plist ]")
+        keychain = _initialize_keychain(remote)
+        enabled = _enable_camera_services(remote)
+        result.update(device_write_performed=True, camera_resources_ready=True,
+                      isp_sha256=hashlib.sha256(isp).hexdigest(), keychain=keychain,
+                      camera_service_plists_updated=enabled)
+    finally:
+        for mount in reversed(mounted):
+            remote.run(f"/usr/local/bin/xr26_fastcopy --umount {mount}", timeout=120)
+    for device in ("/dev/disk1s9", "/dev/disk1s12"):
+        remote.run(f"/sbin/fsck_apfs -q -y {device}", timeout=1200)
+    return result
