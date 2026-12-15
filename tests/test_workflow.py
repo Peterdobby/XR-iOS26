@@ -34,6 +34,8 @@ class WorkflowTests(unittest.TestCase):
                 "target": {"ECID": 123}}), patch.object(workflow.boot_transport, "validate_disk"), patch.object(
                 workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
                 workflow, "built_inputs", return_value={}), patch.object(
+                workflow, "overlay_inputs", return_value={}), patch.object(
+                workflow.trustcache, "missing_cdhashes", return_value=[]), patch.object(
                 workflow.ramdisk_deploy, "deploy_fixes", return_value={"complete": True, "total_files": 218}), patch.object(
                 workflow.system_deploy, "USBRemote") as remote:
             result = workflow.flash(self.config, loader=Path("loader"), irecovery=Path("irecovery"),
@@ -55,6 +57,8 @@ class WorkflowTests(unittest.TestCase):
                 "target": {"ECID": 123}}), patch.object(workflow.boot_transport, "validate_disk"), patch.object(
                 workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
                 workflow, "built_inputs", return_value={}), patch.object(
+                workflow, "overlay_inputs", return_value={}), patch.object(
+                workflow.trustcache, "missing_cdhashes", return_value=[]), patch.object(
                 workflow.ramdisk_deploy, "deploy_fixes", side_effect=[
                     {"complete": True, "total_files": 218}, {}]), patch.object(
                 workflow.system_deploy, "USBRemote", return_value=fake), patch.object(
@@ -63,10 +67,11 @@ class WorkflowTests(unittest.TestCase):
                 workflow.data_prepare, "prepare", side_effect=step("data")), patch.object(
                 workflow.preboot_prepare, "prepare", side_effect=step("preboot")), patch.object(
                 workflow.device_fixes, "stage", side_effect=step("resources")), patch.object(
+                workflow.boot_overlays, "stage", side_effect=step("overlays")), patch.object(
                 workflow.role_apply, "apply", side_effect=step("roles")):
             result = workflow.flash(self.config, loader=Path("loader"), irecovery=Path("irecovery"),
                                     ssh_key=Path("key"), execute=True, maintenance_ready=True)
-        self.assertEqual(order, ["identity", "volumes", "data", "preboot", "resources", "roles"])
+        self.assertEqual(order, ["identity", "volumes", "data", "preboot", "resources", "overlays", "roles"])
         self.assertTrue(result["awaiting_pwned_dfu_for_disk_boot"])
         self.assertTrue((self.root / "xr26-inspector/flash-state.json").exists())
 
@@ -78,6 +83,21 @@ class WorkflowTests(unittest.TestCase):
         workflow._verify_bundle_firmware(bundle, hashes)
         with self.assertRaisesRegex(ValueError, "固件来源"):
             workflow._verify_bundle_firmware(bundle, dict(hashes, ipad="d" * 64))
+
+    def test_overlay_build_inputs_reject_tampering(self):
+        from xr26_inspector.runtime_build import sha256
+        folder = self.root / "overlays"
+        folder.mkdir()
+        files = {}
+        for name in ("mount", "usermanagerd"):
+            path = folder / name
+            path.write_bytes(name.encode())
+            files[name] = {"sha256": sha256(path)}
+        save(folder / "build.json", {"files": files})
+        self.assertEqual(len(workflow.overlay_inputs(self.root)), 2)
+        (folder / "mount").write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError, "报告不符"):
+            workflow.overlay_inputs(self.root)
 
     def test_make_custom_builds_firmware_content_without_boot_templates(self):
         images = {}
@@ -92,9 +112,11 @@ class WorkflowTests(unittest.TestCase):
                 workflow.role_helper_build, "build_helper", return_value={"sha256": "helper"}), patch.object(
                 workflow.image_mount, "mounted_os", return_value=nullcontext(self.root)), patch.object(
                 workflow.components_build, "build_components"), patch.object(
+                workflow.overlays_build, "build"), patch.object(
                 workflow.asset_stage, "stage_h11_assets", return_value={"count": 210}), patch.object(
                 workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
-                workflow, "built_inputs", return_value={}):
+                workflow, "built_inputs", return_value={}), patch.object(
+                workflow, "overlay_inputs", return_value={}):
             result = workflow.make_custom(config, None, source_dir=self.root, device_source=self.root,
                 ipsw_tool=self.root / "missing-ipsw", image_paths=images)
         self.assertTrue(result["offline_prepared"])

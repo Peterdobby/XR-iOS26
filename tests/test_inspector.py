@@ -214,6 +214,12 @@ class InspectorTests(unittest.TestCase):
             image.write_bytes(b"changed-image")
             with self.assertRaisesRegex(ValueError, "SHA-384"):
                 image_provenance.verify_mounted_os(root, ipsw)
+            phone_ipsw = self.root / "phone-image.ipsw"
+            phone_manifest = {"BuildIdentities": [{"Info": {"DeviceClass": "n104ap"},
+                              "Manifest": {"OS": {"Digest": hashlib.sha384(image.read_bytes()).digest()}}}]}
+            with zipfile.ZipFile(phone_ipsw, "w") as archive:
+                archive.writestr("BuildManifest.plist", plistlib.dumps(phone_manifest))
+            self.assertEqual(image_provenance.verify_mounted_phone_os(root, phone_ipsw)["component"], "OS")
 
     def test_local_image_extraction_checks_manifest(self):
         import hashlib
@@ -408,6 +414,8 @@ class InspectorTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), (package / source.name).read_bytes())
         for source in (repo / "device").iterdir():
             self.assertEqual(source.read_bytes(), (repo / "src/xr26_inspector/device" / source.name).read_bytes())
+        for source in (repo / "overlays").iterdir():
+            self.assertEqual(source.read_bytes(), (repo / "src/xr26_inspector/overlays" / source.name).read_bytes())
 
     def test_new_xr_volumes_populate_without_native_commands(self):
         class FakeRemote:

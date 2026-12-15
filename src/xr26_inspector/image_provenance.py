@@ -8,7 +8,8 @@ import zipfile
 from pathlib import Path
 
 
-def verify_mounted_image(root: Path, ipsw: Path, allowed_components: tuple[str, ...] = ("OS",)) -> dict:
+def verify_mounted_image(root: Path, ipsw: Path, allowed_components: tuple[str, ...] = ("OS",),
+                         boards: frozenset[str] = frozenset({"j210ap", "j211ap", "j217ap", "j218ap"})) -> dict:
     root = root.resolve(strict=True)
     mounts = plistlib.loads(subprocess.check_output(["hdiutil", "info", "-plist"]))
     matches = []
@@ -30,7 +31,7 @@ def verify_mounted_image(root: Path, ipsw: Path, allowed_components: tuple[str, 
     acceptable = {
         (key, identity["Manifest"][key]["Digest"])
         for identity in manifest["BuildIdentities"]
-        if identity.get("Info", {}).get("DeviceClass") in {"j210ap", "j211ap", "j217ap", "j218ap"}
+        if identity.get("Info", {}).get("DeviceClass") in boards
         for key in allowed_components if key in identity.get("Manifest", {})
     }
     components = sorted(key for key, digest_value in acceptable if actual == digest_value)
@@ -42,3 +43,7 @@ def verify_mounted_image(root: Path, ipsw: Path, allowed_components: tuple[str, 
 
 def verify_mounted_os(root: Path, ipsw: Path) -> dict:
     return verify_mounted_image(root, ipsw, ("OS",))
+
+
+def verify_mounted_phone_os(root: Path, ipsw: Path) -> dict:
+    return verify_mounted_image(root, ipsw, ("OS",), frozenset({"n104ap"}))

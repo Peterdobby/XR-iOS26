@@ -77,6 +77,8 @@ After the maintenance environment is reachable, `volume-check` reads device iden
 
 `stage-device-fixes` copies XR-specific camera, ISP, media and audio resources from the phone's native volumes, prepares `CMCapture/D79`, and initializes software Keychain state on the new Data volume. It runs after Preboot preparation and before `apply-data-role`. Its default is a read-only identity/layout check, and its execute branch is not device-tested.
 
+`stage-boot-overlays` runs in the same interval. It installs the signed mount wrapper and patched `usermanagerd` built from the selected iPhone 11 OS image, then copies XR-native Wi-Fi and optional Bluetooth firmware from the original System volume. It verifies local binary hashes against build reports and their CDHashes against the disk candidate before writing. Its execute branch has simulated SSH tests only.
+
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.

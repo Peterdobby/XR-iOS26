@@ -23,11 +23,12 @@ def _mounted_at(image: Path) -> Path | None:
 
 
 @contextmanager
-def mounted_os(image: Path, ipsw: Path) -> Iterator[Path]:
+def mounted_os(image: Path, ipsw: Path, verifier=None) -> Iterator[Path]:
     image = image.resolve(strict=True)
+    verifier = verifier or verify_mounted_os
     existing = _mounted_at(image)
     if existing is not None:
-        verify_mounted_os(existing, ipsw)
+        verifier(existing, ipsw)
         yield existing
         return
     result = subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-plist", str(image)],
@@ -40,7 +41,7 @@ def mounted_os(image: Path, ipsw: Path) -> Iterator[Path]:
     try:
         if len(mounts) != 1:
             raise ValueError(f"挂载后无法唯一识别根目录: {image}")
-        verify_mounted_os(mounts[0], ipsw)
+        verifier(mounts[0], ipsw)
         yield mounts[0]
     finally:
         subprocess.run(["hdiutil", "detach", devices[0]], check=True)

@@ -4,13 +4,14 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from . import (asset_stage, boot, boot_candidate, components_build, device_fixes, image_extract,
-               image_mount, maintenance_candidate, preboot_prepare, ramdisk_deploy,
+from . import (asset_stage, boot, boot_candidate, boot_overlays, components_build, device_fixes, image_extract,
+               image_mount, maintenance_candidate, overlays_build, preboot_prepare, ramdisk_deploy,
                role_apply, role_helper_build, runtime_build, system_deploy,
                system_plan, ticketed_candidate, trustcache, boot_transport,
                data_prepare)
 from .config import load, save
 from .firmware_audit import audit
+from .image_provenance import verify_mounted_phone_os
 from .runtime_build import sha256
 
 BUILT_FILES = (("runtime", "l8keychain.dylib"), ("components", "securityd.patched"),
@@ -28,6 +29,17 @@ def built_inputs(root: Path) -> dict[str, Path]:
             raise ValueError(f"构建产物缺失或与报告不符: {path}")
         files[name] = path
     return files
+
+
+def overlay_inputs(root: Path) -> dict[str, Path]:
+    report = load(root / "overlays/build.json")
+    result = {}
+    for name in ("mount", "usermanagerd"):
+        path = root / "overlays" / name
+        if not path.is_file() or report.get("files", {}).get(name, {}).get("sha256") != sha256(path):
+            raise ValueError(f"早期启动产物缺失或与报告不符: {path}")
+        result[name] = path
+    return result
 
 
 def _source_ticket(bundle: Path, private_dir: Path) -> Path:
@@ -80,9 +92,14 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
         components_build.build_components(mounted, root / "components",
             mounted_root=True, ipsw_path=Path(config["ipad"]), force=force)
         assets = asset_stage.stage_h11_assets(mounted, root / "h11_stage", ipsw_path=Path(config["ipad"]))
+    with image_mount.mounted_os(selected["phone-os"], Path(config["phone"]),
+                                verifier=verify_mounted_phone_os) as mounted:
+        overlays_build.build(mounted, Path(config["phone"]), overlays_build.default_source(),
+                             root / "overlays", force=force)
     plan = system_plan.plan_images(config, {key: selected[key] for key in system_plan.TARGETS},
                                    root / "system-plan.json")
     binaries = built_inputs(root)
+    overlays = overlay_inputs(root)
     hashes = {key: entry["sha256"] for key, entry in verified.items()}
     boot_ready = all((disk_bundle, maintenance_bundle, img4_tool))
     if boot_ready:
@@ -95,10 +112,10 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
         private = Path(config["xr"]).parent / "work/ram-tests/private"
         disk_ticket = ticket or _source_ticket(disk_bundle, private)
         ram_ticket = maintenance_ticket or _source_ticket(maintenance_bundle, private)
-        trustcache.build_candidate(disk_bundle / "RestoreTrustCache.bin", binaries,
+        trustcache.build_candidate(disk_bundle / "RestoreTrustCache.bin", {**binaries, **overlays},
             root / "trustcache-built-candidate", ipsw_tool, img4_tool, force=force)
         boot_candidate.create_candidate(disk_bundle, root / "trustcache-built-candidate",
-                                        root / "boot-candidate-v59", binaries)
+                                        root / "boot-candidate-v59", {**binaries, **overlays})
         ticketed_candidate.finalize_with_ticket(disk_bundle, root / "boot-candidate-v59",
                                                  disk_ticket, img4_tool, allow_fresh=True)
         maintenance_candidate.build_candidate(maintenance_bundle, root / "role-helper/xr26_roleblock",
@@ -109,6 +126,7 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
               "images": {kind: str(path) for kind, path in selected.items()},
               "system_plan": plan, "runtime_files": len(runtime_build.SOURCES),
               "component_files": len(components_build.COMPONENTS), "assets": assets["count"],
+              "overlay_files": len(overlays),
               "boot_candidates_ready": bool(boot_ready),
               "disk_candidate": str(root / "boot-candidate-v59") if boot_ready else None,
               "maintenance_candidate": str(root / "maintenance-candidate-v12o") if boot_ready else None,
@@ -141,13 +159,17 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
     plan = system_plan.plan_images(config, {kind: image_paths[kind] for kind in system_plan.TARGETS},
                                    root / "system-plan.json")
     binaries = built_inputs(root)
+    overlays = overlay_inputs(root)
+    missing_overlay_hashes = trustcache.missing_cdhashes(disk / "RestoreTrustCache.bin", overlays)
+    if missing_overlay_hashes:
+        raise ValueError(f"启动 TrustCache 缺少早期启动产物: {missing_overlay_hashes}")
     preview = ramdisk_deploy.deploy_fixes(tccd_dir=root, ssh_key=ssh_key, dry_run=True,
         trustcache_bin=disk / "RestoreTrustCache.bin", binary_overrides=binaries,
         stage_dirs=(root / "h11_stage",))
     if not preview["complete"]:
         raise ValueError("兼容产物部署清单不完整: " + "; ".join(preview["missing"] + preview["problems"]))
     steps = ["maintenance_ram_upload", "populate_xr26_volumes", "prepare_xr26_data",
-             "prepare_preboot", "stage_xr_resources", "apply_data_roles",
+             "prepare_preboot", "stage_xr_resources", "stage_boot_overlays", "apply_data_roles",
              "deploy_runtime_and_assets", "reboot"]
     state = {"steps": steps, "planned_files": preview["total_files"],
              "maintenance_target_ecid": f"{maintenance_proof['target']['ECID']:016X}",
@@ -173,6 +195,9 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         save(root / "flash-state.json", state)
         device_fixes.stage(remote, maintenance_proof["target"]["ECID"], execute=True)
         state["completed"].append("stage_xr_resources")
+        save(root / "flash-state.json", state)
+        boot_overlays.stage(remote, maintenance_proof["target"]["ECID"], overlays, execute=True)
+        state["completed"].append("stage_boot_overlays")
         save(root / "flash-state.json", state)
         role_apply.apply(remote, root / "live-role-plan", maintenance_proof["target"]["ECID"], execute=True)
         state["completed"].append("apply_data_roles")
