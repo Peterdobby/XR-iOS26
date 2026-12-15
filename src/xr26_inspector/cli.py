@@ -4,7 +4,7 @@ import shlex
 import zipfile
 from pathlib import Path
 
-from . import asset_stage, boot, boot_candidate, components_build, device_check, image_extract, image_mount, ramdisk_deploy, runtime_build, ticketed_candidate, trustcache
+from . import asset_stage, boot, boot_candidate, components_build, device_check, image_extract, image_mount, ramdisk_deploy, runtime_build, system_plan, ticketed_candidate, trustcache
 from .config import CONFIG, HOME, TARGETS, firmware_folder, load, save, settings
 from .env_check import check
 from .env_check import _which
@@ -31,6 +31,7 @@ MENU = """
   15 Prepare Offline · 提取、只读挂载并构建本地兼容产物
   16 Boot Candidate · 组装不含票据的离线启动候选文件
   17 Finalize Candidate · 用同一设备票据离线封装候选容器
+  18 System Plan · 校验三份系统镜像与目标卷映射
   0  退出
 """
 
@@ -112,7 +113,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate"],
+        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
     parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
@@ -130,6 +131,9 @@ def main(argv=None):
     parser.add_argument("--image-path", type=Path, help="已提取的 iPad OS DMG，可复用以跳过提取")
     parser.add_argument("--img4-tool", type=Path, help="本地 img4 可执行文件")
     parser.add_argument("--ticket", type=Path, help="与现有启动包相同的本地设备 IM4M 票据")
+    parser.add_argument("--main-image", type=Path, help="iPhone 11 主系统 DMG")
+    parser.add_argument("--sys-image", type=Path, help="iPad A12 SystemOS Cryptex DMG")
+    parser.add_argument("--app-image", type=Path, help="iPhone 11 AppOS Cryptex DMG")
     parser.add_argument("--use-built", action="store_true", help="trustcache 使用本工具新构建的八个组件")
     parser.add_argument("--force", action="store_true", help="verify 时忽略缓存")
     parser.add_argument("--execute", action="store_true", help="实际执行设备写入或引导（默认 dry-run）")
@@ -140,7 +144,7 @@ def main(argv=None):
     menu = args.action == "menu"
     actions = {
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -152,7 +156,7 @@ def main(argv=None):
                 if choice == "0":
                     return 0
                 if choice not in actions:
-                    print("请输入 0 至 17")
+                    print("请输入 0 至 18")
                     continue
                 action = actions[choice]
 
@@ -203,6 +207,15 @@ def main(argv=None):
                 result = ticketed_candidate.finalize_same_ticket(source_bundle,
                     root / "boot-candidate-v59", args.ticket, img4)
                 print(f"已离线核对 {len(result['files'])} 个票据容器。当前设备 nonce 未验证，候选仍不可引导。")
+            elif action == "system-plan":
+                cfg = settings(CONFIG)
+                image_root = args.image_output or Path(cfg["workspace"]) / "xr26-inspector" / "images"
+                images = {"phone-os": args.main_image or image_root / "phone-os/043-93104-010.dmg",
+                          "ipad-system": args.sys_image or image_root / "ipad-system/043-93415-010.dmg",
+                          "phone-app": args.app_image or image_root / "phone-app/043-93709-010.dmg"}
+                report = Path(cfg["workspace"]) / "xr26-inspector" / "system-plan.json"
+                result = system_plan.plan_images(cfg, images, report)
+                print(f"三份镜像与所选 IPSW 清单匹配，总计 {sum(item['bytes'] for item in result['target_volumes'].values()):,} 字节。设备卷布局尚未验证。")
             elif action == "adopt":
                 target = args.existing_bundle or ask_path("已有启动包目录 (包含 boot.sh)")
                 adopt_bundle(CONFIG, target)

@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, ticketed_candidate, trustcache
+from xr26_inspector import asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, system_plan, ticketed_candidate, trustcache
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -349,3 +349,29 @@ class InspectorTests(unittest.TestCase):
         tool.write_bytes(b"tool")
         with self.assertRaisesRegex(ValueError, "票据不同"):
             ticketed_candidate.finalize_same_ticket(source, self.root / "candidate", ticket, tool)
+
+    def test_system_plan_checks_all_three_manifest_digests(self):
+        import hashlib
+        config = dict(self.config)
+        images = {}
+        for role, board, parts in (("phone", "n104ap", ("phone-os", "phone-app")),
+                                   ("ipad", "j210ap", ("ipad-system",))):
+            entries = {}
+            for kind in parts:
+                image = self.root / (kind + ".dmg")
+                image.write_bytes(kind.encode())
+                images[kind] = image
+                component = image_extract.IMAGE_TYPES[kind][1]
+                entries[component] = {"Digest": hashlib.sha384(image.read_bytes()).digest()}
+            path = self.root / (role + "-plan.ipsw")
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("BuildManifest.plist", plistlib.dumps({"BuildIdentities": [
+                    {"Info": {"DeviceClass": board}, "Manifest": entries}]}))
+            config[role] = str(path)
+        report = self.root / "system-plan.json"
+        result = system_plan.plan_images(config, images, report)
+        self.assertEqual(set(result["target_volumes"]), {"XR26-System", "XR26-SysOS", "XR26-AppOS"})
+        self.assertFalse(result["device_layout_verified"])
+        images["phone-app"].write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "清单不符"):
+            system_plan.plan_images(config, images, report)

@@ -55,6 +55,8 @@ Supplying `--img4-tool` also builds the separate offline TrustCache candidate wh
 
 `./xr26.sh finalize-candidate --ticket /path/to/same-device-ticket.im4m --img4-tool /path/to/img4` verifies that the supplied ticket matches the source package. It wraps the changed TrustCache payload and checks all nine IMG4 containers by extracting their embedded tickets and payloads. The local candidate remains without `boot.sh`. This command cannot verify that the ticket matches the device's current nonce.
 
+`./xr26.sh system-plan --main-image /path/to/iphone11-os.dmg --sys-image /path/to/ipad-systemos.dmg` verifies the three images needed for experimental `XR26-System`, `XR26-SysOS` and `XR26-AppOS` volumes against their selected IPSW manifests. The AppOS image defaults to the earlier `extract-image --image phone-app` output. It records the expected native volumes and marks device layout verification and writes as false. It is a read-only installation plan.
+
 Run `./xr26.sh device` while the phone is booted normally and connected over USB to read its model, iOS version and build. It writes a local `device-baseline.json` with a hash of the device identifier and exits with an error if the expected XR 18.7.12 baseline cannot be confirmed. A paired host is required for this read-only check.
 
 No Apple firmware, signing tickets, or device-bound boot images are included in this repository.
