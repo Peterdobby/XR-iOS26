@@ -57,6 +57,8 @@ After the maintenance environment is reachable, `volume-check` reads device iden
 
 `finalize-maintenance --ticket /path/to/source-ticket.im4m --img4-tool /path/to/img4` reuses the source V12k ticket to verify all eight containers, rewrapping the changed ramdisk and TrustCache payloads. It does not verify the current device nonce or produce a launchable script.
 
+`boot-maintenance-candidate` performs an offline hash and ticket-metadata check. `--execute --loader /path/to/usbliter8ctl --irecovery-tool /path/to/irecovery` additionally requires a single matching pwned-DFU XR and an ApNonce matching the saved ticket before RAM upload. It has dry-run and parser tests but no live boot record.
+
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.

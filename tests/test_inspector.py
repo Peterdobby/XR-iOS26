@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import apfs_container, apfs_role, asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, role_plan, system_deploy, system_plan, ticketed_candidate, trustcache, trustcache_v1, volume_check
+from xr26_inspector import apfs_container, apfs_role, asset_stage, boot_candidate, boot_transport, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, role_plan, system_deploy, system_plan, ticketed_candidate, trustcache, trustcache_v1, volume_check
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -547,6 +547,48 @@ class InspectorTests(unittest.TestCase):
         self.assertEqual(result["entries"], 2)
         self.assertEqual(len(result["added"]["helper"]), 2)
         self.assertEqual(output.stat().st_size, 24 + 2 * 22)
+
+    def test_maintenance_boot_dry_run_checks_all_hashes(self):
+        import hashlib
+        candidate = self.root / "maintenance"
+        (candidate / "ticketed").mkdir(parents=True)
+        (candidate / "iBSS.raw").write_bytes(b"ibss")
+        (candidate / "candidate.json").write_text(json.dumps({
+            "boot_package_created": False, "offline_payload_verified": True,
+            "files": {"iBSS.raw": {"bytes": 4, "sha256": hashlib.sha256(b"ibss").hexdigest()}}}))
+        names = {name for name, _ in boot_transport.MAINTENANCE_SEQUENCE} | {"iBEC.img4"}
+        records = {}
+        for name in names:
+            path = candidate / "ticketed" / name
+            path.write_bytes(name.encode())
+            records[name] = {"bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        (candidate / "ticketed/packaging.json").write_text(json.dumps({
+            "final_containers_offline_verified": True, "same_ticket_as_source": True,
+            "target": {"CHIP": 0x8020, "BORD": 0x0C, "ECID": 123},
+            "apnonce_sha256": "a" * 64, "boot_profile": "surreal-a12",
+            "ticket_sha256": "b" * 64, "files": records}))
+        result = boot_transport.boot_maintenance(candidate, self.root / "missing-loader",
+                                                 self.root / "missing-irecovery")
+        self.assertTrue(result["dry_run"])
+        loader = self.root / "loader"
+        irecovery = self.root / "irecovery"
+        loader.write_bytes(b"tool")
+        irecovery.write_bytes(b"tool")
+        current = {"CPID": 0x8020, "BDID": 0x0C, "ECID": 123,
+                   "mode": "DFU", "pwn_marker": "usbliter8", "nonce": "b" * 64}
+        with patch.object(boot_transport, "_query", return_value=current), patch.object(
+                boot_transport.subprocess, "run") as usb:
+            with self.assertRaisesRegex(ValueError, "ApNonce"):
+                boot_transport.boot_maintenance(candidate, loader, irecovery, execute=True)
+            usb.assert_not_called()
+        (candidate / "ticketed" / next(iter(names))).write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError, "损坏"):
+            boot_transport.validate_maintenance(candidate)
+
+    def test_irecovery_query_parser(self):
+        text = "CPID: 0x8020\nBDID: 0x0c\nECID: 0x001c75c00c79002e\nMODE: DFU\nPWND: usbliter8\nNONC: " + "a" * 64
+        result = boot_transport.parse_query(text)
+        self.assertEqual((result["CPID"], result["BDID"], result["mode"]), (0x8020, 0x0C, "DFU"))
 
     def test_live_role_plan_saves_current_blocks_without_writes(self):
         def block(name, role, flags):

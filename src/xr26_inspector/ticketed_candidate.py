@@ -79,6 +79,8 @@ def finalize_same_ticket(source_bundle: Path, candidate_dir: Path, ticket: Path,
         records[name] = {"bytes": output.stat().st_size, "sha256": _sha256(output),
                          "type": record["type"], "payload_sha256": expected_payload}
     report = {"files": records, "ticket_sha256": _sha256(ticket),
+              "target": old.get("target"), "apnonce_sha256": old.get("apnonce_sha256"),
+              "boot_profile": old.get("boot_profile"), "sequence": old.get("sequence"),
               "same_ticket_as_source": True, "final_containers_offline_verified": True,
               "current_device_nonce_verified": False, "boot_package_created": False,
               "device_tested": False, "boot_result": "unknown"}
