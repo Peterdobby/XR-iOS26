@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import asset_stage, cli, device_check, firmware_audit as fw, image_extract, image_provenance, trustcache
+from xr26_inspector import asset_stage, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, trustcache
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -231,3 +231,34 @@ class InspectorTests(unittest.TestCase):
         with patch.object(image_extract.subprocess, "run", side_effect=decrypt):
             with self.assertRaisesRegex(ValueError, "SHA-384"):
                 image_extract.extract_image("ipad-os", cfg, self.root / "images_bad", tool)
+
+    def test_mount_manager_reuses_existing_mount(self):
+        image = self.root / "system.dmg"
+        image.write_bytes(b"image")
+        mount = self.root / "mount"
+        mount.mkdir()
+        with patch.object(image_mount, "_mounted_at", return_value=mount), patch.object(
+                image_mount, "verify_mounted_os", return_value={}) as verify, patch.object(
+                image_mount.subprocess, "run") as run:
+            with image_mount.mounted_os(image, self.root / "ipad.ipsw") as actual:
+                self.assertEqual(actual, mount)
+        verify.assert_called_once()
+        run.assert_not_called()
+
+    def test_mount_manager_detaches_after_verification_failure(self):
+        from subprocess import CompletedProcess
+        image = self.root / "system.dmg"
+        image.write_bytes(b"image")
+        attach_output = plistlib.dumps({"system-entities": [
+            {"dev-entry": "/dev/disk-test"}, {"mount-point": str(self.root / "mount")}]})
+        calls = []
+        def run(command, **_):
+            calls.append(command)
+            return CompletedProcess(command, 0, attach_output if "attach" in command else b"", b"")
+        with patch.object(image_mount, "_mounted_at", return_value=None), patch.object(
+                image_mount, "verify_mounted_os", side_effect=ValueError("bad image")), patch.object(
+                image_mount.subprocess, "run", side_effect=run):
+            with self.assertRaisesRegex(ValueError, "bad image"):
+                with image_mount.mounted_os(image, self.root / "ipad.ipsw"):
+                    pass
+        self.assertEqual(calls[-1], ["hdiutil", "detach", "/dev/disk-test"])

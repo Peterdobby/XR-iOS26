@@ -4,7 +4,7 @@ import shlex
 import zipfile
 from pathlib import Path
 
-from . import asset_stage, boot, components_build, device_check, image_extract, ramdisk_deploy, runtime_build, trustcache
+from . import asset_stage, boot, components_build, device_check, image_extract, image_mount, ramdisk_deploy, runtime_build, trustcache
 from .config import CONFIG, HOME, TARGETS, firmware_folder, load, save, settings
 from .env_check import check
 from .env_check import _which
@@ -28,6 +28,7 @@ MENU = """
   12 TrustCache · 离线生成包含暂存组件的候选缓存
   13 Build Components · 对 4 个系统组件弱链接并重签
   14 Extract Image · 从本地 IPSW 提取并校验 OS 镜像
+  15 Prepare Offline · 提取、只读挂载并构建本地兼容产物
   0  退出
 """
 
@@ -109,7 +110,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image"],
+        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
     parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
@@ -124,6 +125,7 @@ def main(argv=None):
     parser.add_argument("--ipsw-tool", type=Path, help="本地 ipsw 可执行文件")
     parser.add_argument("--image", choices=image_extract.IMAGE_TYPES, default="ipad-os", help="需要提取的 OS 镜像")
     parser.add_argument("--image-output", type=Path, help="提取和解密镜像的工作目录")
+    parser.add_argument("--image-path", type=Path, help="已提取的 iPad OS DMG，可复用以跳过提取")
     parser.add_argument("--img4-tool", type=Path, help="本地 img4 可执行文件")
     parser.add_argument("--use-built", action="store_true", help="trustcache 使用本工具新构建的八个组件")
     parser.add_argument("--force", action="store_true", help="verify 时忽略缓存")
@@ -135,7 +137,7 @@ def main(argv=None):
     menu = args.action == "menu"
     actions = {
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -147,7 +149,7 @@ def main(argv=None):
                 if choice == "0":
                     return 0
                 if choice not in actions:
-                    print("请输入 0 至 14")
+                    print("请输入 0 至 15")
                     continue
                 action = actions[choice]
 
@@ -214,7 +216,7 @@ def main(argv=None):
                 do_exec = args.execute or (menu and ask_yes("确认设备已进入 pwned DFU 并实际引导 iOS 26.0.1？"))
                 rc = boot.boot_ios26(boot_sh=boot_sh, serial=args.serial if do_exec else None, execute=do_exec)
                 print(f"启动返回码: {rc}")
-            elif action in ("prepare", "verify", "full", "build-runtime", "stage-assets", "build-components", "extract-image"):
+            elif action in ("prepare", "verify", "full", "build-runtime", "stage-assets", "build-components", "extract-image", "prepare-offline"):
                 config = settings(CONFIG)
                 if not config and args.source:
                     discovered = discover(source.expanduser())
@@ -232,12 +234,30 @@ def main(argv=None):
                     output = args.image_output or Path(config["workspace"]) / "xr26-inspector" / "images"
                     extracted = image_extract.extract_image(args.image, config, output, local_ipsw, force=args.force)
                     print(f"镜像已提取并与 IPSW 清单校验: {extracted['image']}，复用={extracted['reused']}")
-                if action in ("prepare", "full", "build-runtime"):
+                if action in ("prepare", "full", "build-runtime", "prepare-offline"):
                     source_dir = args.runtime_source or Path(__file__).resolve().parents[2] / "runtime"
                     built = runtime_build.build_runtime(source_dir,
                             Path(config["workspace"]) / "xr26-inspector" / "runtime",
                             ipsw_hashes={key: item["sha256"] for key, item in verified.items()}, force=args.force)
                     print(f"已编译或复用 {len(built['files'])} 个 arm64e 兼容库。")
+                if action == "prepare-offline":
+                    if args.image_path:
+                        image_path = args.image_path
+                    else:
+                        local_ipsw = args.ipsw_tool or Path(_which("ipsw"))
+                        if not local_ipsw.is_file():
+                            local_ipsw = firmware_folder(config) / "work/tools/ipsw/ipsw"
+                        extracted = image_extract.extract_image("ipad-os", config,
+                            args.image_output or Path(config["workspace"]) / "xr26-inspector" / "images",
+                            local_ipsw, force=args.force)
+                        image_path = Path(extracted["image"])
+                    output_root = Path(config["workspace"]) / "xr26-inspector"
+                    with image_mount.mounted_os(image_path, Path(config["ipad"])) as mounted:
+                        components = components_build.build_components(mounted, output_root / "components",
+                            mounted_root=True, ipsw_path=Path(config["ipad"]), force=args.force)
+                        staged = asset_stage.stage_h11_assets(mounted, output_root / "h11_stage",
+                            ipsw_path=Path(config["ipad"]))
+                    print(f"离线准备完成: {len(components['files'])} 个重签组件、{staged['count']} 个 A12 数据资产。尚未生成启动包。")
                 if action == "build-components" or ((args.components_source or args.components_root) and action in ("prepare", "full")):
                     if args.components_source and args.components_root:
                         raise ValueError("--components-source 与 --components-root 只能选择一个")
