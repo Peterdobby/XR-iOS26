@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import apfs_container, apfs_role, asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
+from xr26_inspector import apfs_container, apfs_role, asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, role_plan, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -514,3 +514,21 @@ class InspectorTests(unittest.TestCase):
             self.assertEqual(volume_check.verify_raw_roles({"Data": "/dev/disk1s2"}, lambda _: b""), records)
             with self.assertRaisesRegex(ValueError, "不一致"):
                 volume_check.verify_raw_roles({"Data": "/dev/disk1s9"}, lambda _: b"")
+
+    def test_offline_data_role_plan_is_byte_limited(self):
+        def block(name, role, unencrypted):
+            data = bytearray(4096)
+            data[32:36] = b"APSB"
+            encoded = name.encode() + b"\0"
+            data[0x2C0:0x2C0 + len(encoded)] = encoded
+            struct.pack_into("<H", data, 0x3C4, role)
+            struct.pack_into("<Q", data, 0x108, 1 if unencrypted else 0x100)
+            struct.pack_into("<Q", data, 0, apfs_role.fletcher64(data))
+            return bytes(data)
+        native = block("Data", 0x40, False)
+        xr26 = block("XR26-Data", 0x20, True)
+        result = role_plan.plan_native_data(native, xr26)
+        self.assertEqual(result["write_order"], ["XR26-Data", "Data"])
+        self.assertFalse(result["device_write_performed"])
+        with self.assertRaisesRegex(ValueError, "原生 Data"):
+            role_plan.plan_native_data(xr26, native)
