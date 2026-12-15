@@ -35,6 +35,7 @@ Add `--use-built` to select the eight files built by this CLI. The command check
 
 See the [complete CLI guide](docs/XR26_FULL_CLI.md) and [validation status](docs/VALIDATION.md)
 for requirements, stage-by-stage use, DFU steps, and current limitations.
+The [installation route decision](docs/INSTALL_ROUTE.md) explains why the current code follows the experimentally exercised XR26 volume path even though a full erase is permitted.
 
 ## What is included
 
