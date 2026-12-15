@@ -39,6 +39,8 @@ With a configured existing boot bundle, add `--img4-tool /path/to/img4` to prepa
 
 `finalize-candidate --ticket /path/to/existing-ticket.im4m --img4-tool /path/to/img4` rewraps the changed TrustCache and checks that all nine containers carry the same ticket. It only accepts the source package's existing ticket. The current device nonce and actual boot remain unverified, and the candidate still has no launcher.
 
+`boot-disk-candidate` verifies the ticketed draft offline. `--execute --loader /path/to/usbliter8ctl --irecovery-tool /path/to/irecovery` is guarded by device identity, pwned DFU and nonce checks before RAM upload. It uses the recorded V58 sequence including ISP and SEP. The execute branch remains untested and does not claim an iOS 26 boot from upload completion alone.
+
 `system-plan --main-image /path/to/iphone11-os.dmg --sys-image /path/to/ipad-systemos.dmg --app-image /path/to/iphone11-appos.dmg` verifies all three system images against their respective IPSW manifests and writes a local read-only target-volume plan. It does not inspect or create volumes on the phone.
 
 After the maintenance environment is reachable, `volume-check` reads device identity and APFS names over USB SSH. It requires the native eight volume names on their expected nodes. `install --execute` additionally requires `XR26-System` on `disk1s9` before mounting anything for write. This gate has unit tests for layout parsing, and still needs a live maintenance-ramdisk check.

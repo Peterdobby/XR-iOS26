@@ -18,6 +18,16 @@ MAINTENANCE_SEQUENCE = (
     ("DeviceTree.img4", "devicetree"),
     ("KernelCache.img4", "bootx"),
 )
+DISK_SEQUENCE = (
+    ("RestoreTrustCache.img4", "firmware"),
+    ("GFX.img4", "firmware"),
+    ("ANE.img4", "firmware"),
+    ("SIO.img4", "firmware"),
+    ("ISP.img4", "firmware"),
+    ("DeviceTree.img4", "devicetree"),
+    ("SEP.img4", "rsepfirmware"),
+    ("KernelCache.img4", "bootx"),
+)
 
 
 def _digest(path: Path) -> str:
@@ -28,7 +38,7 @@ def _digest(path: Path) -> str:
     return sha.hexdigest()
 
 
-def validate_maintenance(candidate: Path) -> dict:
+def _validate(candidate: Path, sequence: tuple[tuple[str, str], ...]) -> dict:
     draft = load(candidate / "candidate.json")
     signed = load(candidate / "ticketed/packaging.json")
     if draft.get("boot_package_created") is not False or draft.get("offline_payload_verified") is not True:
@@ -51,7 +61,7 @@ def validate_maintenance(candidate: Path) -> dict:
             raise ValueError(f"维护候选载荷损坏: {name}")
     if "iBSS.raw" not in draft.get("files", {}):
         raise ValueError("维护候选缺少原始 iBSS")
-    expected = {name for name, _ in MAINTENANCE_SEQUENCE}
+    expected = {name for name, _ in sequence}
     if set(signed.get("files", {})) != expected | {"iBEC.img4"}:
         raise ValueError("维护候选票据容器列表不符合预期")
     for name, record in signed["files"].items():
@@ -60,8 +70,16 @@ def validate_maintenance(candidate: Path) -> dict:
             raise ValueError(f"维护候选票据容器损坏: {name}")
     return {"candidate": str(candidate.resolve()), "target": target,
             "apnonce_sha256": nonce_hash, "ticket_sha256": signed["ticket_sha256"],
-            "sequence": [name for name, _ in MAINTENANCE_SEQUENCE],
+            "sequence": [name for name, _ in sequence],
             "offline_verified": True, "device_tested": False, "boot_result": "unknown"}
+
+
+def validate_maintenance(candidate: Path) -> dict:
+    return _validate(candidate, MAINTENANCE_SEQUENCE)
+
+
+def validate_disk(candidate: Path) -> dict:
+    return _validate(candidate, DISK_SEQUENCE)
 
 
 def parse_query(output: str) -> dict:
@@ -100,9 +118,9 @@ def _recovery(tool: Path, target: dict, timeout: int = 30) -> None:
     raise TimeoutError("等待同一 XR 进入 Recovery 超时")
 
 
-def boot_maintenance(candidate: Path, loader: Path, irecovery: Path,
-                     *, execute: bool = False) -> dict:
-    proof = validate_maintenance(candidate)
+def _boot(candidate: Path, loader: Path, irecovery: Path, sequence: tuple[tuple[str, str], ...],
+          *, execute: bool = False) -> dict:
+    proof = _validate(candidate, sequence)
     if not execute:
         return {**proof, "dry_run": True}
     for path in (loader, irecovery):
@@ -125,7 +143,7 @@ def boot_maintenance(candidate: Path, loader: Path, irecovery: Path,
         raise ValueError("必须且只能连接已验证身份的目标 XR DFU 设备")
     handoff = subprocess.run([str(loader), "boot", str(candidate / "iBSS.raw")], capture_output=True)
     _recovery(irecovery, proof["target"])
-    for name, command in MAINTENANCE_SEQUENCE:
+    for name, command in sequence:
         path = candidate / "ticketed" / name
         subprocess.run([str(irecovery), "-f", str(path)], check=True)
         subprocess.run([str(irecovery), "-c", command], check=True)
@@ -134,3 +152,13 @@ def boot_maintenance(candidate: Path, loader: Path, irecovery: Path,
               "image_upload": "transport_completed", "boot_result": "unknown"}
     save(candidate / "transport-result.json", report)
     return report
+
+
+def boot_maintenance(candidate: Path, loader: Path, irecovery: Path,
+                     *, execute: bool = False) -> dict:
+    return _boot(candidate, loader, irecovery, MAINTENANCE_SEQUENCE, execute=execute)
+
+
+def boot_disk(candidate: Path, loader: Path, irecovery: Path,
+              *, execute: bool = False) -> dict:
+    return _boot(candidate, loader, irecovery, DISK_SEQUENCE, execute=execute)
