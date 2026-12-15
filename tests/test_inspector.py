@@ -439,3 +439,18 @@ class InspectorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "原生卷布局不匹配"):
             system_deploy.populate(plan, bad)
         self.assertFalse(any("newfs_apfs" in cmd for cmd in bad.commands))
+
+    def test_image_sync_uses_detachable_image_device(self):
+        remote = object.__new__(system_deploy.USBRemote)
+        calls = []
+        responses = iter(["/dev/disk3\n/dev/disk4s1\n", "", "FASTCOPY_DONE copied=1 errors=0", "", ""])
+        def run(command, **_):
+            calls.append(command)
+            return next(responses)
+        remote.run = run
+        self.assertIn("errors=0", remote.sync_image("/mnt9/_stage/image.dmg", "/mnt10"))
+        self.assertEqual(calls[-2:], ["/usr/local/bin/xr26_fastcopy --umount /mnt1",
+                                      "/usr/sbin/hdik -e /dev/disk4"])
+        remote.run = lambda command, **_: "/dev/disk1s9\n"
+        with self.assertRaisesRegex(ValueError, "内部卷"):
+            remote.sync_image("/mnt9/_stage/image.dmg", "/mnt10")
