@@ -27,5 +27,17 @@ jobs:
           assert len([name for name in names if name.startswith('xr26_inspector/runtime/')]) == 5
           assert len([name for name in names if name.startswith('xr26_inspector/device/')]) == 2
           assert len([name for name in names if name.startswith('xr26_inspector/overlays/')]) == 1
+          assert 'xr26_inspector/bootchain_build.py' in names
+          assert 'xr26_inspector/kernel_build.py' in names
+          assert 'xr26_inspector/ramdisk_build.py' in names
+          assert 'xr26_inspector/vendor/ssh-minimal.tar.gz' in names
           assert not any(name.endswith(('.ipsw', '.dmg', '.img4', '.im4p', '.dylib')) for name in names)
+          import io, tarfile
+          payload = archive.read('xr26_inspector/vendor/ssh-minimal.tar.gz')
+          with tarfile.open(fileobj=io.BytesIO(payload), mode='r:gz') as tar:
+              assert {item.name for item in tar.getmembers() if item.isfile()} == {
+                  'usr/local/bin/dropbear',
+                  'usr/local/bin/dropbearkey',
+                  'private/etc/dropbear/dropbear_rsa_host_key',
+              }
           PY
