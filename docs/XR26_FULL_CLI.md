@@ -2,7 +2,7 @@
 
 ## Main commands
 
-`make-custom --firmware-dir /path/to/official-ipsws --ipsw-tool /path/to/ipsw` builds firmware-derived images and compatibility content locally. To add ticketed boot drafts, provide `--img4-tool` plus local V58 disk and V12k maintenance source bundles and matching device tickets. These can be selected with `--existing-bundle`, `--maintenance-bundle`, `--ticket` and `--maintenance-ticket`. The tool automatically finds them in the configured local research workspace when present. Without boot inputs it records `boot_candidates_ready: false` and `flash` refuses to write. The finalization commands can rewrap all containers for a fresh ticket from the same XR with `--fresh-ticket`. No proprietary firmware or ticket is stored in Git.
+`make-custom --firmware-dir /path/to/official-ipsws --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds the kernel, DeviceTrees, SSH maintenance ramdisk, TrustCaches and compatibility content from the three selected IPSWs. Add `--ticket` and `--maintenance-ticket`, or use `--fetch-ticket --tsschecker /path/to/tsschecker` with an XR in pwned DFU, to produce ticketed boot candidates. No V58/V12k source package is required. Without a ticket it records reproducible raw source bundles and `boot_candidates_ready: false`. No proprietary firmware or ticket is stored in Git.
 
 `flash` verifies the offline candidates, three system images, eight signed binaries, 210 staged assets and the deployment TrustCache without connecting to the device. `flash --execute --loader /path/to/usbliter8ctl` sequences maintenance RAM upload, three XR26 volumes, Data population, Preboot, Data role changes and final compatibility file deployment. The device reboots at the end. A further pwned DFU and `boot-disk-candidate --execute` are required for tethered iOS 26 boot. Add `--boot-after-install` to perform that last upload after an interactive DFU prompt. This execute path has simulated tests only. A current matching device ticket is required at each RAM boot.
 
@@ -18,7 +18,7 @@ Add `--capture-serial --serial /dev/cu.usbserial-...` to record optional 115200-
 
 ## Stage-by-stage commands
 
-The first three commands inspect local firmware. The remaining commands require locally prepared artifacts and a matching device environment. `make-custom` and `full` now produce local candidates using V58 and V12k source boot bundles. No stock 18.7.12 to 26.0.1 installation has been verified with this repository. See [source and log audit](END_TO_END_AUDIT.md) for the evidence and remaining limits.
+The first commands inspect local firmware. `make-custom` and `full` now produce raw and ticketed candidates from the three IPSWs and repository sources. No stock 18.7.12 to 26.0.1 installation has been verified with this repository. See [source and log audit](END_TO_END_AUDIT.md) for the evidence and remaining limits.
 
 ```sh
 ./xr26.sh env
@@ -50,6 +50,8 @@ With a configured existing boot bundle, add `--img4-tool /path/to/img4` to prepa
 `finalize-candidate --ticket /path/to/ticket.im4m --img4-tool /path/to/img4` rewraps changed payloads and verifies all nine containers. It accepts the source package ticket by default. Add `--fresh-ticket` to replace the ticket in unchanged containers as well, after validating the new ticket targets the same XR. The candidate still needs a current nonce check at boot time.
 
 `boot-disk-candidate` verifies the ticketed draft offline. `--execute --loader /path/to/usbliter8ctl --irecovery-tool /path/to/irecovery` is guarded by device identity, pwned DFU and nonce checks before RAM upload. It uses the recorded V58 sequence including ISP and SEP. The execute branch remains untested and does not claim an iOS 26 boot from upload completion alone.
+
+`fetch-ticket --tsschecker /path/to/tsschecker` requires an XR in usbliter8-pwned DFU. It selects the `n841ap` erase identity from the local XR IPSW, sends the current ECID/ApNonce/SepNonce to Apple's TSS service, and accepts only one ticket whose DER fields match that device and nonce. `make-custom --fetch-ticket` can use this ticket at build time. `flash --execute --fetch-ticket` refreshes the maintenance candidate immediately before RAM upload and optionally refreshes the disk candidate after the user re-enters DFU. The old ICH reference's bundled A12 IM4M is tied to a different board/ECID and is not used here.
 
 `system-plan --main-image /path/to/iphone11-os.dmg --sys-image /path/to/ipad-systemos.dmg --app-image /path/to/iphone11-appos.dmg` verifies all three system images against their respective IPSW manifests and writes a local read-only target-volume plan. It does not inspect or create volumes on the phone.
 

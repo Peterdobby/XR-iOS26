@@ -4,7 +4,7 @@ import shlex
 import zipfile
 from pathlib import Path
 
-from . import apfs_role, asset_stage, boot, boot_candidate, boot_lineage, boot_overlays, boot_transport, components_build, data_prepare, device_check, device_fixes, image_extract, image_mount, maintenance_candidate, preboot_prepare, ramdisk_deploy, role_apply, role_helper_build, role_plan, runtime_build, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check, workflow
+from . import apfs_role, asset_stage, boot, boot_candidate, boot_lineage, boot_overlays, boot_transport, bootchain_build, components_build, data_prepare, device_check, device_fixes, image_extract, image_mount, maintenance_candidate, preboot_prepare, ramdisk_deploy, role_apply, role_helper_build, role_plan, runtime_build, source_boot, system_deploy, system_plan, ticket_fetch, ticketed_candidate, trustcache, volume_check, workflow
 from .config import CONFIG, HOME, TARGETS, firmware_folder, load, save, settings
 from .env_check import check
 from .env_check import _which
@@ -25,7 +25,7 @@ MENU = """
 
 ADVANCED_MENU = """
   3  Prepare · 校验 IPSW 并编译 4 个 arm64e 兼容库
-  4  Ramdisk · 引导维护 SSH Ramdisk (v12k)
+  4  Ramdisk · 引导源构建维护 SSH Ramdisk
   5  Install · 写入兼容层与 A12 GPU/ML 资产 (mtree 校验)
   6  Boot    · 引导已构建/导入的 iOS 26.0.1 启动包
   7  Adopt   · 导入已有离线校验启动包 (adopt)
@@ -54,6 +54,8 @@ ADVANCED_MENU = """
   31 Audit Boot Lineage · 只读追踪本地启动源包依赖链
   32 Stage XR Resources · 安装 XR 相机/ISP 与 Keychain 初始化
   33 Stage Boot Overlays · 安装早期启动包装器与 XR 无线固件
+  34 Fetch Ticket · 为当前 XR DFU nonce 获取本地设备票据
+  35 Stock Boot Inputs · 从三份 IPSW 提取并校验原始启动组件
   0  返回主菜单
 """
 
@@ -136,11 +138,23 @@ def runtime_sources() -> Path:
     return checkout if checkout.is_dir() else Path(__file__).resolve().parent / "runtime"
 
 
+def ssh_public_key_path(config: dict, private_key: Path | None) -> Path | None:
+    candidates = []
+    if private_key:
+        candidates.extend((private_key.with_name(private_key.name + ".pub"),
+                           private_key.with_suffix(private_key.suffix + ".pub")))
+    if config.get("workspace"):
+        candidates.append(Path(config["workspace"]) / "private/control_ssh_rsa.pub")
+        candidates.append(firmware_folder(config) / "work/ram-tests/private/control_ssh_rsa.pub")
+    candidates.extend((Path.home() / ".ssh/id_ed25519.pub", Path.home() / ".ssh/id_rsa.pub"))
+    return next((path.expanduser().resolve() for path in candidates if path.is_file()), None)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "make-custom", "flash", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit", "plan-data-role", "build-role-helper", "maintenance-candidate", "finalize-maintenance", "boot-maintenance-candidate", "boot-disk-candidate", "apply-data-role", "prepare-data", "prepare-preboot", "audit-boot-lineage", "stage-device-fixes", "stage-boot-overlays"],
+        choices=["menu", "make-custom", "flash", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit", "plan-data-role", "build-role-helper", "maintenance-candidate", "finalize-maintenance", "boot-maintenance-candidate", "boot-disk-candidate", "apply-data-role", "prepare-data", "prepare-preboot", "audit-boot-lineage", "stage-device-fixes", "stage-boot-overlays", "fetch-ticket", "stage-boot-source"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
     parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
@@ -171,6 +185,8 @@ def main(argv=None):
     parser.add_argument("--maintenance-bundle", type=Path, help="已有维护 ramdisk 包目录")
     parser.add_argument("--loader", type=Path, help="本地 usbliter8ctl 启动工具路径")
     parser.add_argument("--irecovery-tool", type=Path, help="本地 irecovery 可执行文件路径")
+    parser.add_argument("--tsschecker", type=Path, help="本地 tsschecker 可执行文件路径")
+    parser.add_argument("--fetch-ticket", action="store_true", help="make-custom 时从当前 pwned DFU 获取设备票据")
     parser.add_argument("--apfs-raw", action="store_true", help="volume-check 时通过维护环境原始块读取卷角色")
     parser.add_argument("--use-built", action="store_true", help="trustcache 使用本工具新构建的八个组件")
     parser.add_argument("--force", action="store_true", help="verify 时忽略缓存")
@@ -186,7 +202,7 @@ def main(argv=None):
     actions = {
         "m": "make-custom", "f": "flash",
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes", "21": "apfs-role-audit", "22": "plan-data-role", "23": "build-role-helper", "24": "maintenance-candidate", "25": "finalize-maintenance", "26": "boot-maintenance-candidate", "27": "boot-disk-candidate", "28": "apply-data-role", "29": "prepare-data", "30": "prepare-preboot", "31": "audit-boot-lineage", "32": "stage-device-fixes", "33": "stage-boot-overlays",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes", "21": "apfs-role-audit", "22": "plan-data-role", "23": "build-role-helper", "24": "maintenance-candidate", "25": "finalize-maintenance", "26": "boot-maintenance-candidate", "27": "boot-disk-candidate", "28": "apply-data-role", "29": "prepare-data", "30": "prepare-preboot", "31": "audit-boot-lineage", "32": "stage-device-fixes", "33": "stage-boot-overlays", "34": "fetch-ticket", "35": "stage-boot-source",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -209,6 +225,22 @@ def main(argv=None):
 
             if action == "configure":
                 configure(CONFIG, source.expanduser())
+            elif action == "stage-boot-source":
+                cfg = settings(CONFIG)
+                if not cfg:
+                    raise ValueError("请先配置三份官方 IPSW")
+                result = source_boot.stage(cfg, Path(cfg["workspace"]) / "xr26-inspector/stock-boot-inputs",
+                    args.img4_tool or Path(_which("img4")), force=args.force)
+                count = sum(len(item["components"]) for item in result["roles"].values())
+                print(f"已从三份 IPSW 提取并验证 {count} 个原始启动组件；兼容启动链变换仍待构建。")
+            elif action == "fetch-ticket":
+                cfg = settings(CONFIG)
+                if not cfg:
+                    raise ValueError("请先配置 XR 官方 IPSW")
+                result = ticket_fetch.fetch(cfg, args.irecovery_tool or Path(_which("irecovery")),
+                    args.tsschecker or Path(_which("tsschecker")),
+                    Path(cfg["workspace"]) / "xr26-inspector" / "private-tickets", force=args.force)
+                print(f"当前 XR 票据已保存到本地工作区: {result['ticket']}，复用={result['reused']}")
             elif action in ("make-custom", "full"):
                 cfg = settings(CONFIG)
                 if args.source:
@@ -246,11 +278,20 @@ def main(argv=None):
                           ("phone-app", args.app_image)) if path}
                 if len(images) < 4 and not local_ipsw.is_file():
                     raise FileNotFoundError("镜像提取需要本地 ipsw 工具，请使用 --ipsw-tool")
+                selected_ticket = args.ticket
+                selected_maintenance_ticket = args.maintenance_ticket
+                if args.fetch_ticket:
+                    ticket_result = ticket_fetch.fetch(cfg, args.irecovery_tool or Path(_which("irecovery")),
+                        args.tsschecker or Path(_which("tsschecker")),
+                        Path(cfg["workspace"]) / "xr26-inspector" / "private-tickets", force=args.force)
+                    selected_ticket = selected_maintenance_ticket = Path(ticket_result["ticket"])
                 result = workflow.make_custom(cfg, log, source_dir=args.runtime_source or runtime_sources(),
                     device_source=args.device_source or role_helper_build.default_sources(),
                     ipsw_tool=local_ipsw, img4_tool=img4 if img4.is_file() else None, disk_bundle=disk_bundle,
-                    maintenance_bundle=maintenance, ticket=args.ticket,
-                    maintenance_ticket=args.maintenance_ticket, image_paths=images, force=args.force)
+                    maintenance_bundle=maintenance, ticket=selected_ticket,
+                    maintenance_ticket=selected_maintenance_ticket, image_paths=images, force=args.force,
+                    ssh_payload=(Path(__file__).resolve().parents[2] / "vendor/ssh-minimal.tar.gz"),
+                    ssh_public_key=ssh_public_key_path(cfg, args.ssh_key))
                 print(f"本地内容已构建: {result['runtime_files']} 个兼容库、{result['component_files']} 个系统组件、{result['assets']} 个 A12 资产。启动候选 {'已齐全' if result['boot_candidates_ready'] else '尚需本地源包与票据'}。")
                 if action == "full":
                     key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
@@ -265,6 +306,26 @@ def main(argv=None):
                     raise ValueError("请先运行 make-custom")
                 key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
                 do_exec = args.execute or (menu and ask_yes("确认要按已生成的候选包执行设备安装？"))
+                if do_exec and args.fetch_ticket and not args.maintenance_ready:
+                    root = Path(cfg["workspace"]) / "xr26-inspector"
+                    manifest = load(root / "make-custom.json")
+                    if manifest.get("boot_candidates_ready") is not True:
+                        raise ValueError("启动候选不完整，请先运行 make-custom")
+                    sources = manifest.get("source_bundles") or {}
+                    source_bundle = Path(sources["maintenance"])
+                    img4 = args.img4_tool or Path(_which("img4"))
+                    if not img4.is_file():
+                        raise FileNotFoundError("重新封装票据需要本地 img4 工具")
+                    fresh = ticket_fetch.fetch(cfg, args.irecovery_tool or Path(_which("irecovery")),
+                        args.tsschecker or Path(_which("tsschecker")), root / "private-tickets")
+                    chain = manifest.get("source_bootchain") or {}
+                    if chain.get("source_only") or chain.get("disk_raw"):
+                        bootchain_build.finalize_source_bundle(Path(chain["maintenance_raw"]),
+                            root / "maintenance-candidate-v12o", Path(fresh["ticket"]), img4,
+                            role="maintenance")
+                    else:
+                        ticketed_candidate.finalize_with_ticket(source_bundle,
+                            root / "maintenance-candidate-v12o", Path(fresh["ticket"]), img4, allow_fresh=True)
                 state = workflow.flash(cfg, loader=args.loader or Path(_which("usbliter8ctl")),
                     irecovery=args.irecovery_tool or Path(_which("irecovery")), ssh_key=key,
                     execute=do_exec, maintenance_ready=args.maintenance_ready,
@@ -275,6 +336,22 @@ def main(argv=None):
                     if boot_now:
                         input("请把 XR 置于 pwned DFU，完成后按回车继续 > ")
                         candidate = Path(cfg["workspace"]) / "xr26-inspector" / "boot-candidate-v59"
+                        if args.fetch_ticket:
+                            root = Path(cfg["workspace"]) / "xr26-inspector"
+                            sources = load(root / "make-custom.json").get("source_bundles") or {}
+                            source_bundle = Path(sources["disk"])
+                            img4 = args.img4_tool or Path(_which("img4"))
+                            if not img4.is_file():
+                                raise FileNotFoundError("重新封装票据需要本地 img4 工具")
+                            fresh = ticket_fetch.fetch(cfg, args.irecovery_tool or Path(_which("irecovery")),
+                                args.tsschecker or Path(_which("tsschecker")), root / "private-tickets")
+                            chain = load(root / "make-custom.json").get("source_bootchain") or {}
+                            if chain.get("disk_raw"):
+                                bootchain_build.finalize_source_bundle(Path(chain["disk_raw"]), candidate,
+                                    Path(fresh["ticket"]), img4, role="disk")
+                            else:
+                                ticketed_candidate.finalize_with_ticket(source_bundle,
+                                    candidate, Path(fresh["ticket"]), img4, allow_fresh=True)
                         result = boot_transport.boot_disk(candidate,
                             args.loader or Path(_which("usbliter8ctl")),
                             args.irecovery_tool or Path(_which("irecovery")), execute=True,
@@ -493,11 +570,20 @@ def main(argv=None):
                 adopt_bundle(CONFIG, target)
             elif action == "ramdisk":
                 cfg = settings(CONFIG)
-                ramdisk_script = args.ramdisk_boot or firmware_folder(cfg) / "artifacts/ram-tests/xr26-role-maintenance-v12k/boot.sh"
-                do_exec = args.execute or (menu and ask_yes("确认设备已进入 pwned DFU 并实际引导 v12k SSH Ramdisk？"))
-                rc = ramdisk_deploy.boot_ssh_ramdisk(boot_sh=ramdisk_script,
-                                                    serial=args.serial if do_exec else None, execute=do_exec)
-                print(f"Ramdisk 引导返回码: {rc}")
+                do_exec = args.execute or (menu and ask_yes("确认设备已进入 pwned DFU 并实际引导源构建 SSH Ramdisk？"))
+                candidate = Path(cfg["workspace"]) / "xr26-inspector" / "maintenance-candidate-v12o"
+                if not args.ramdisk_boot and (candidate / "candidate.json").is_file():
+                    result = boot_transport.boot_maintenance(candidate,
+                        args.loader or Path(_which("usbliter8ctl")),
+                        args.irecovery_tool or Path(_which("irecovery")), execute=do_exec,
+                        serial=Path(args.serial) if args.capture_serial else None,
+                        log_dir=Path(cfg["workspace"]) / "xr26-inspector/logs/maintenance")
+                    print(f"源构建维护候选 {'上传完成' if do_exec else '离线校验完成'}，启动结果: {result['boot_result']}")
+                else:
+                    ramdisk_script = args.ramdisk_boot or firmware_folder(cfg) / "artifacts/ram-tests/xr26-role-maintenance-v12k/boot.sh"
+                    rc = ramdisk_deploy.boot_ssh_ramdisk(boot_sh=ramdisk_script,
+                                                        serial=args.serial if do_exec else None, execute=do_exec)
+                    print(f"Ramdisk 引导返回码: {rc}")
             elif action == "install":
                 cfg = settings(CONFIG)
                 boot_sh = boot.resolve_boot_script(cfg, args.existing_bundle)
@@ -522,11 +608,20 @@ def main(argv=None):
                     print(f"写入完成: {res}")
             elif action == "boot":
                 cfg = settings(CONFIG)
-                boot_sh = boot.resolve_boot_script(cfg, args.existing_bundle)
-                print(f"使用启动包: {boot_sh}")
                 do_exec = args.execute or (menu and ask_yes("确认设备已进入 pwned DFU 并实际引导 iOS 26.0.1？"))
-                rc = boot.boot_ios26(boot_sh=boot_sh, serial=args.serial if do_exec else None, execute=do_exec)
-                print(f"启动返回码: {rc}")
+                candidate = Path(cfg["workspace"]) / "xr26-inspector" / "boot-candidate-v59"
+                if not args.existing_bundle and (candidate / "candidate.json").is_file():
+                    result = boot_transport.boot_disk(candidate,
+                        args.loader or Path(_which("usbliter8ctl")),
+                        args.irecovery_tool or Path(_which("irecovery")), execute=do_exec,
+                        serial=Path(args.serial) if args.capture_serial else None,
+                        log_dir=Path(cfg["workspace"]) / "xr26-inspector/logs/disk")
+                    print(f"源构建磁盘候选 {'上传完成' if do_exec else '离线校验完成'}，启动结果: {result['boot_result']}")
+                else:
+                    boot_sh = boot.resolve_boot_script(cfg, args.existing_bundle)
+                    print(f"使用启动包: {boot_sh}")
+                    rc = boot.boot_ios26(boot_sh=boot_sh, serial=args.serial if do_exec else None, execute=do_exec)
+                    print(f"启动返回码: {rc}")
             elif action in ("prepare", "verify", "build-runtime", "stage-assets", "build-components", "extract-image", "prepare-offline"):
                 config = settings(CONFIG)
                 if not config and args.source:

@@ -4,10 +4,10 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from . import (asset_stage, boot, boot_candidate, boot_overlays, components_build, device_fixes, image_extract,
-               image_mount, maintenance_candidate, overlays_build, preboot_prepare, ramdisk_deploy,
+from . import (asset_stage, boot, boot_candidate, boot_overlays, bootchain_build, components_build, device_fixes, device_tree_build,
+               image_extract, image_mount, iboot_build, maintenance_candidate, overlays_build, preboot_prepare, ramdisk_deploy,
                role_apply, role_helper_build, runtime_build, system_deploy,
-               system_plan, ticketed_candidate, trustcache, boot_transport,
+               system_plan, ticketed_candidate, trustcache, boot_transport, source_boot,
                data_prepare)
 from .config import load, save
 from .firmware_audit import audit
@@ -74,7 +74,8 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
                 ipsw_tool: Path, img4_tool: Path | None = None, disk_bundle: Path | None = None,
                 maintenance_bundle: Path | None = None, ticket: Path | None = None,
                 maintenance_ticket: Path | None = None,
-                image_paths: dict[str, Path] | None = None, force: bool = False) -> dict:
+                image_paths: dict[str, Path] | None = None, force: bool = False,
+                ssh_payload: Path | None = None, ssh_public_key: Path | None = None) -> dict:
     root = Path(config["workspace"]) / "xr26-inspector"
     verified = audit(config, log, full=True, force=force)
     runtime_build.build_runtime(source_dir, root / "runtime",
@@ -101,8 +102,51 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
     binaries = built_inputs(root)
     overlays = overlay_inputs(root)
     hashes = {key: entry["sha256"] for key, entry in verified.items()}
-    boot_ready = all((disk_bundle, maintenance_bundle, img4_tool))
-    if boot_ready:
+    stock_boot = None
+    source_chain = None
+    if img4_tool and img4_tool.is_file():
+        stock_boot = source_boot.stage(config, root / "stock-boot-inputs", img4_tool,
+                                       force=force, verified_hashes=hashes)
+        packaged_payload = Path(__file__).resolve().parent / "vendor/ssh-minimal.tar.gz"
+        checkout_payload = Path(__file__).resolve().parents[2] / "vendor/ssh-minimal.tar.gz"
+        payload = ssh_payload or (packaged_payload if packaged_payload.is_file() else checkout_payload)
+        public_key = ssh_public_key
+        if public_key and public_key.is_file() and payload.is_file():
+            source_chain = bootchain_build.build_source_bundles(
+                config, root, ipsw_tool, img4_tool, root / "role-helper/xr26_roleblock",
+                overlays, payload, public_key, force=force)
+            disk_raw = Path(source_chain["disk"])
+            maint_raw = Path(source_chain["maintenance"])
+            disk_ticket = ticket
+            maint_ticket = maintenance_ticket or ticket
+            if disk_ticket and maint_ticket:
+                disk_final = root / "boot-candidate-v59"
+                maint_final = root / "maintenance-candidate-v12o"
+                bootchain_build.finalize_source_bundle(disk_raw, disk_final, disk_ticket, img4_tool, role="disk")
+                bootchain_build.finalize_source_bundle(maint_raw, maint_final, maint_ticket, img4_tool, role="maintenance")
+                source_chain["disk_raw"] = str(disk_raw)
+                source_chain["maintenance_raw"] = str(maint_raw)
+                source_chain["disk_final"] = str(disk_final)
+                source_chain["maintenance_final"] = str(maint_final)
+                source_chain["ticketed"] = True
+            else:
+                source_chain["disk_raw"] = str(disk_raw)
+                source_chain["maintenance_raw"] = str(maint_raw)
+                source_chain["ticketed"] = False
+    if source_chain and source_chain.get("ticketed"):
+        boot_ready = True
+        disk_bundle = Path(source_chain["disk_final"])
+        maintenance_bundle = Path(source_chain["maintenance_final"])
+        report_ticket_sha = {"disk": sha256(ticket), "maintenance": sha256(maintenance_ticket or ticket)}
+    elif source_chain:
+        boot_ready = False
+        disk_bundle = Path(source_chain["disk_raw"])
+        maintenance_bundle = Path(source_chain["maintenance_raw"])
+        report_ticket_sha = None
+    else:
+        boot_ready = all((disk_bundle, maintenance_bundle, img4_tool))
+        report_ticket_sha = None
+    if boot_ready and not (source_chain and source_chain.get("ticketed")):
         disk_bundle = disk_bundle.expanduser().resolve(strict=True)
         maintenance_bundle = maintenance_bundle.expanduser().resolve(strict=True)
         boot.validate_bundle(disk_bundle)
@@ -122,17 +166,23 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
                                               root / "maintenance-candidate-v12o", ipsw_tool, img4_tool)
         ticketed_candidate.finalize_with_ticket(maintenance_bundle, root / "maintenance-candidate-v12o",
                                                  ram_ticket, img4_tool, allow_fresh=True)
+        report_ticket_sha = {"disk": sha256(disk_ticket), "maintenance": sha256(ram_ticket)}
     report = {"ipsw_sha256": hashes,
               "images": {kind: str(path) for kind, path in selected.items()},
               "system_plan": plan, "runtime_files": len(runtime_build.SOURCES),
               "component_files": len(components_build.COMPONENTS), "assets": assets["count"],
               "overlay_files": len(overlays),
               "boot_candidates_ready": bool(boot_ready),
+              "stock_boot_inputs_verified": bool(stock_boot and stock_boot["stock_inputs_verified"]),
+              "stock_boot_report": str(root / "stock-boot-inputs/source-inputs.json") if stock_boot else None,
+              "source_iboot_verified": bool(stock_boot),
+              "source_devicetree_verified": bool(stock_boot),
+              "source_bootchain": source_chain,
               "disk_candidate": str(root / "boot-candidate-v59") if boot_ready else None,
               "maintenance_candidate": str(root / "maintenance-candidate-v12o") if boot_ready else None,
               "source_bundles": {"disk": str(disk_bundle) if disk_bundle else None,
                                  "maintenance": str(maintenance_bundle) if maintenance_bundle else None},
-              "ticket_sha256": {"disk": sha256(disk_ticket), "maintenance": sha256(ram_ticket)} if boot_ready else None,
+              "ticket_sha256": report_ticket_sha if boot_ready else None,
               "role_helper_sha256": helper["sha256"],
               "offline_prepared": True, "device_tested": False, "boot_result": "unknown"}
     save(root / "make-custom.json", report)
@@ -151,8 +201,8 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
     current = audit(config, logging.getLogger("xr26.flash"), full=True)
     if custom.get("ipsw_sha256") != {key: item["sha256"] for key, item in current.items()}:
         raise ValueError("当前 IPSW 与 make-custom 使用的固件不同")
-    maintenance = root / "maintenance-candidate-v12o"
-    disk = root / "boot-candidate-v59"
+    maintenance = Path(custom.get("maintenance_candidate") or root / "maintenance-candidate-v12o")
+    disk = Path(custom.get("disk_candidate") or root / "boot-candidate-v59")
     maintenance_proof = boot_transport.validate_maintenance(maintenance)
     boot_transport.validate_disk(disk)
     image_paths = {name: Path(path) for name, path in custom["images"].items()}

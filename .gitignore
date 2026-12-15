@@ -10,6 +10,9 @@ dist/
 *.dmg
 *.im4p
 *.img4
+*.im4m
+*.shsh
+*.shsh2
 *.bin
 *.dylib
 *.log

@@ -2,7 +2,7 @@
 
 A local verifier and experimental tethered boot/deployment wrapper for **iOS 26.0.1 (`23A355`)** on
 the **A12 iPhone XR** (`iPhone11,8`, `N841AP`), starting from **iOS 18.7.12 (`22H390`)**.
-It inventories user-supplied IPSWs and can invoke separately prepared local boot and deployment artifacts. An end-to-end install from a stock 18.7.12 device has not been verified.
+It inventories user-supplied IPSWs and builds the firmware-derived boot inputs locally. An end-to-end install from a stock 18.7.12 device has not been verified.
 The owner has authorized a full erase if needed. The tool currently follows the separate XR26 volume route because that path has the strongest local experiment record. Data-role and Preboot stages are implemented with simulated tests, while a full erase restore and a completed device run are still absent.
 
 ```sh
@@ -19,10 +19,10 @@ For three locally downloaded official IPSWs, use the two main commands:
 ./xr26.sh flash
 ```
 
-`make-custom` always performs local IPSW checks, image extraction, runtime and component builds, early-boot overlay builds, and A12 asset staging. When locally supplied V58 disk-boot and V12k maintenance source bundles, `img4`, and device tickets are available, it also builds two ticketed boot drafts. The repository does not distribute those device-bound files. If boot inputs are absent, the content build succeeds and records `boot_candidates_ready: false`; `flash` then refuses to write. `flash` is a no-write readiness check by default. `flash --execute --loader /path/to/usbliter8ctl` runs the experimental device stages and stops after reboot. Add `--boot-after-install` to prompt for the required pwned DFU and attempt the tethered disk boot in the same invocation. Neither execute path has been device-tested with this repository.
+`make-custom` performs local IPSW checks, image extraction, runtime and component builds, early-boot overlay builds, A12 asset staging, stock component extraction, kernel and DeviceTree reconstruction, SSH maintenance ramdisk creation, TrustCache generation, and IMG4 packaging. With a current XR ticket it produces both ticketed candidates without V58 or V12k source packages. The repository distributes only the generic open-source SSH payload and source code. A ticket is never stored in Git. Without a ticket it leaves reproducible raw source bundles and records `boot_candidates_ready: false`. `flash` is a no-write readiness check by default. `flash --execute --loader /path/to/usbliter8ctl` runs the experimental device stages and stops after reboot. Add `--boot-after-install` to prompt for the required pwned DFU and attempt the tethered disk boot in the same invocation. Neither execute path has been device-tested with this repository.
 For DCSD logging, add `--capture-serial --serial /dev/cu.usbserial-...` to the new boot or flash commands. The standard-library recorder saves raw UART bytes and a host-time index under the local workspace. A pseudo-terminal capture test passes; the iPhone serial path remains untested.
 
-`full --firmware-dir /path/to/official-ipsws --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` runs `make-custom` followed by the no-write `flash` preflight. Add `--execute` only when ready for the experimental device stages. Like the two separate commands, it still needs the local boot-source bundles and device tickets.
+`full --firmware-dir /path/to/official-ipsws --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4 --fetch-ticket --tsschecker /path/to/tsschecker` runs `make-custom` followed by the no-write `flash` preflight. Add `--execute` only when ready for the experimental device stages. The source build needs the three IPSWs, local img4/ipsw tools, a public SSH key, and a current XR ticket.
 
 An already installed iPhone XR can import its verified boot bundle with:
 
@@ -45,7 +45,7 @@ The [installation route decision](docs/INSTALL_ROUTE.md) explains why the curren
 ## What is included
 
 - `xr26.sh` — top-level interactive launcher (zero third-party Python dependencies)
-- `src/xr26_inspector/` — IPSW audit/CRC/SHA-256 resume, offline runtime and component preparation, asset staging, TrustCache candidate assembly, image verification, and experimental ramdisk and boot helpers. The CLI still does not build and install a complete system from a stock phone.
+- `src/xr26_inspector/` — IPSW audit/CRC/SHA-256 resume, offline runtime and component preparation, asset staging, source-derived kernel, DeviceTree and ramdisk builders, ticketed IMG4 assembly, deployment planning, and guarded USB transport.
 - `runtime/` — four arm64e Objective-C runtime compatibility sources and a text-only AppleKeyStore symbol stub
 
 The same runtime source files are included as package data for wheel installs. A test checks that the top-level and packaged copies remain byte-identical. An offline wheel build and isolated virtual-environment install were exercised locally, including the `xr26-inspector` entry point and packaged runtime lookup.
@@ -61,6 +61,8 @@ The command now checks the mounted image SHA-384 against the selected iPad IPSW'
 
 `./xr26.sh extract-image --image ipad-os` extracts the encrypted OS image from the selected local iPad IPSW, invokes a local `ipsw` binary to decrypt it, and checks the resulting DMG against the BuildManifest SHA-384. `ipad-system`, `phone-os` and the plain-DMG `phone-app` image are also available. The output remains in the local workspace and can be reused. This command does not mount the image.
 
+`make-custom` also runs the source boot builder. It extracts XR iBoot/SEP/ISP inputs, iPad A12 kernel and ramdisk inputs, and iPhone 11 trustcache inputs directly from the selected IPSWs. The builder applies the reviewed A12 compatibility patches, relocates XR display KEXTs from the iPhone 11 kernel, rebuilds XR and maintenance DeviceTrees, injects the repository role helper and generic Dropbear payload, merges TrustCache entries, and verifies every IMG4 payload after repacking. The generated raw bundles are `source-disk-bundle` and `source-maintenance-bundle`; ticketed outputs are `boot-candidate-v59` and `maintenance-candidate-v12o`. These names are compatibility names for the CLI and do not mean that an old V58/V12k package was used.
+
 `./xr26.sh prepare-offline --image-path /path/to/verified/ipad-os.dmg` runs IPSW checks, compiles the four runtime libraries, uses a read-only image mount to build the four weak-linked components, and stages A12 data assets. Omit `--image-path` to extract and decrypt the selected iPad IPSW first. A mount created by the command is detached afterward. It does not produce a bootable package or write to a device.
 Supplying `--img4-tool` also builds the separate offline TrustCache candidate when an existing boot bundle is configured. `install --use-built` previews the freshly built eight binaries and staged assets against the selected boot bundle. The current V58 bundle rejects all eight new CDHashes, so installation remains blocked.
 
@@ -68,6 +70,7 @@ Supplying `--img4-tool` also builds the separate offline TrustCache candidate wh
 
 `./xr26.sh finalize-candidate --ticket /path/to/same-device-ticket.im4m --img4-tool /path/to/img4` verifies that the supplied ticket matches the source package. It wraps the changed TrustCache payload and checks all nine IMG4 containers by extracting their embedded tickets and payloads. The local candidate remains without `boot.sh`. This command cannot verify that the ticket matches the device's current nonce.
 `boot-disk-candidate` checks the finalized candidate offline. With `--execute --loader /path/to/usbliter8ctl`, it verifies the target DFU identity and current nonce before using the in-repository transport sequence from the V58 capture. This execute path has not been run on the phone. A successful transport return still leaves the iOS 26 boot result unknown until a post-boot observation is recorded.
+`fetch-ticket --tsschecker /path/to/tsschecker` can request a ticket for the connected XR's current pwned-DFU nonce using the selected local XR IPSW manifest and Apple's TSS service. It verifies CHIP/BORD/ECID/BNCH and stores the device-bound response only in the local workspace. `make-custom --fetch-ticket` uses it before finalizing both candidates. `flash --execute --fetch-ticket` refreshes the maintenance candidate before upload and, with `--boot-after-install`, refreshes the disk candidate after the required DFU re-entry. Apple TSS availability for the selected build is an external prerequisite, and this live fetch path is not device-tested.
 
 `./xr26.sh system-plan --main-image /path/to/iphone11-os.dmg --sys-image /path/to/ipad-systemos.dmg` verifies the three images needed for experimental `XR26-System`, `XR26-SysOS` and `XR26-AppOS` volumes against their selected IPSW manifests. The AppOS image defaults to the earlier `extract-image --image phone-app` output. It records the expected native volumes and marks device layout verification and writes as false. It is a read-only installation plan.
 

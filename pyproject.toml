@@ -18,4 +18,4 @@ where = ["src"]
 include = ["xr26_inspector*"]
 
 [tool.setuptools.package-data]
-xr26_inspector = ["runtime/*.m", "runtime/*.tbd", "device/*.c", "device/*.plist", "overlays/*.c"]
+xr26_inspector = ["runtime/*.m", "runtime/*.tbd", "device/*.c", "device/*.plist", "overlays/*.c", "vendor/*.tar.gz"]
