@@ -1,0 +1,78 @@
+"""Verify a same-ticket IMG4 container set for an offline boot candidate."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from .boot import validate_bundle
+from .boot_candidate import _sha256
+from .config import load, save
+
+RAW_PAYLOADS = {
+    "iBEC.img4": "iBEC.raw",
+    "RestoreTrustCache.img4": "RestoreTrustCache.bin",
+    "DeviceTree.img4": "DeviceTree.dtb",
+    "KernelCache.img4": "KernelCache.macho",
+    "ISP.img4": "ISP.bin",
+    "SEP.img4": "RestoreSEP.bin",
+}
+
+
+def finalize_same_ticket(source_bundle: Path, candidate_dir: Path, ticket: Path,
+                         img4_tool: Path) -> dict:
+    """Copy unchanged signed containers and rewrap only the changed trust cache."""
+    source_bundle = source_bundle.resolve(strict=True)
+    validate_bundle(source_bundle)
+    if not ticket.is_file() or not img4_tool.is_file():
+        raise FileNotFoundError("缺少设备票据或 img4 工具")
+    old = load(source_bundle / "ticketed/packaging.json")
+    if old.get("ticket_sha256") != _sha256(ticket):
+        raise ValueError("提供的票据与原启动包票据不同，需要重新封装全部容器")
+    candidate = load(candidate_dir / "candidate.json")
+    if candidate.get("boot_package_created") is not False or candidate.get("offline_payload_verified") is not True:
+        raise ValueError("启动候选报告无效")
+    for name, record in candidate.get("files", {}).items():
+        path = candidate_dir / name
+        if not path.is_file() or path.stat().st_size != record["bytes"] or _sha256(path) != record["sha256"]:
+            raise ValueError(f"启动候选载荷损坏: {name}")
+    for name, record in old.get("files", {}).items():
+        source = source_bundle / "ticketed" / name
+        if not source.is_file() or _sha256(source) != record.get("sha256"):
+            raise ValueError(f"原启动容器损坏: {name}")
+        raw_name = RAW_PAYLOADS.get(name)
+        if raw_name and name != "RestoreTrustCache.img4":
+            if candidate["files"][raw_name]["sha256"] != record.get("payload_sha256"):
+                raise ValueError(f"原容器载荷与候选不匹配: {name}")
+    target = candidate_dir / "ticketed"
+    target.mkdir(parents=True, exist_ok=True)
+    records = {}
+    for name, record in old["files"].items():
+        output = target / name
+        if name == "RestoreTrustCache.img4":
+            subprocess.run([str(img4_tool), "-i", str(candidate_dir / "RestoreTrustCache.im4p"),
+                            "-o", str(output), "-M", str(ticket), "-T", "rtsc"], check=True)
+        elif not output.is_file() or _sha256(output) != record["sha256"]:
+            shutil.copyfile(source_bundle / "ticketed" / name, output)
+        with tempfile.TemporaryDirectory(dir=target) as temporary:
+            embedded = Path(temporary) / "embedded.im4m"
+            payload = Path(temporary) / "payload.bin"
+            subprocess.run([str(img4_tool), "-i", str(output), "-m", str(embedded)], check=True,
+                           stdout=subprocess.DEVNULL)
+            if embedded.read_bytes() != ticket.read_bytes():
+                raise ValueError(f"IMG4 票据回读不符: {name}")
+            subprocess.run([str(img4_tool), "-i", str(output), "-o", str(payload)], check=True,
+                           stdout=subprocess.DEVNULL)
+            expected_payload = (candidate["files"]["RestoreTrustCache.bin"]["sha256"]
+                                if name == "RestoreTrustCache.img4" else record["payload_sha256"])
+            if _sha256(payload) != expected_payload:
+                raise ValueError(f"IMG4 载荷回读不符: {name}")
+        records[name] = {"bytes": output.stat().st_size, "sha256": _sha256(output),
+                         "type": record["type"], "payload_sha256": expected_payload}
+    report = {"files": records, "ticket_sha256": _sha256(ticket),
+              "same_ticket_as_source": True, "final_containers_offline_verified": True,
+              "current_device_nonce_verified": False, "boot_package_created": False,
+              "device_tested": False, "boot_result": "unknown"}
+    save(target / "packaging.json", report)
+    return report

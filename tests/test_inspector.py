@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, trustcache
+from xr26_inspector import asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, ticketed_candidate, trustcache
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -315,3 +315,20 @@ class InspectorTests(unittest.TestCase):
         with patch.object(boot_candidate, "missing_cdhashes", return_value=[]):
             with self.assertRaisesRegex(ValueError, "意外文件"):
                 boot_candidate.create_candidate(source, tc, self.root / "candidate-bundle", {})
+
+    def test_ticketed_candidate_rejects_different_ticket(self):
+        import hashlib
+        source = self.root / "source-ticketed"
+        (source / "ticketed").mkdir(parents=True)
+        (source / "boot.sh").write_text("#!/bin/sh\n")
+        payload = source / "RestoreTrustCache.bin"
+        payload.write_bytes(b"old")
+        (source / "readback.json").write_text(json.dumps({"offline_verified": True,
+            "files": {payload.name: {"bytes": 3, "sha256": hashlib.sha256(b"old").hexdigest()}}}))
+        (source / "ticketed/packaging.json").write_text(json.dumps({"ticket_sha256": "0" * 64}))
+        ticket = self.root / "ticket.im4m"
+        ticket.write_bytes(b"different")
+        tool = self.root / "img4"
+        tool.write_bytes(b"tool")
+        with self.assertRaisesRegex(ValueError, "票据不同"):
+            ticketed_candidate.finalize_same_ticket(source, self.root / "candidate", ticket, tool)

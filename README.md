@@ -53,6 +53,8 @@ Supplying `--img4-tool` also builds the separate offline TrustCache candidate wh
 
 `./xr26.sh boot-candidate` copies the 13 validated V58 boot payload files into a separate local candidate, replacing the TrustCache payload with the one built from the eight new binaries. It does not copy the old device ticket or `boot.sh`, and it marks the result as not bootable. The current candidate contains all eight required CDHashes, but it cannot be selected by `boot` or `install`.
 
+`./xr26.sh finalize-candidate --ticket /path/to/same-device-ticket.im4m --img4-tool /path/to/img4` verifies that the supplied ticket matches the source package. It wraps the changed TrustCache payload and checks all nine IMG4 containers by extracting their embedded tickets and payloads. The local candidate remains without `boot.sh`. This command cannot verify that the ticket matches the device's current nonce.
+
 Run `./xr26.sh device` while the phone is booted normally and connected over USB to read its model, iOS version and build. It writes a local `device-baseline.json` with a hash of the device identifier and exits with an error if the expected XR 18.7.12 baseline cannot be confirmed. A paired host is required for this read-only check.
 
 No Apple firmware, signing tickets, or device-bound boot images are included in this repository.

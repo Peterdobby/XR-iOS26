@@ -37,6 +37,8 @@ With a configured existing boot bundle, add `--img4-tool /path/to/img4` to prepa
 
 `boot-candidate` assembles the validated V58 raw payload files with the new TrustCache into a local draft. It deliberately excludes ticketed images and the launcher, so it cannot be passed to `boot` or `install` as a finished package.
 
+`finalize-candidate --ticket /path/to/existing-ticket.im4m --img4-tool /path/to/img4` rewraps the changed TrustCache and checks that all nine containers carry the same ticket. It only accepts the source package's existing ticket. The current device nonce and actual boot remain unverified, and the candidate still has no launcher.
+
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.

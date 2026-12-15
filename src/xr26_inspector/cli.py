@@ -4,7 +4,7 @@ import shlex
 import zipfile
 from pathlib import Path
 
-from . import asset_stage, boot, boot_candidate, components_build, device_check, image_extract, image_mount, ramdisk_deploy, runtime_build, trustcache
+from . import asset_stage, boot, boot_candidate, components_build, device_check, image_extract, image_mount, ramdisk_deploy, runtime_build, ticketed_candidate, trustcache
 from .config import CONFIG, HOME, TARGETS, firmware_folder, load, save, settings
 from .env_check import check
 from .env_check import _which
@@ -30,6 +30,7 @@ MENU = """
   14 Extract Image · 从本地 IPSW 提取并校验 OS 镜像
   15 Prepare Offline · 提取、只读挂载并构建本地兼容产物
   16 Boot Candidate · 组装不含票据的离线启动候选文件
+  17 Finalize Candidate · 用同一设备票据离线封装候选容器
   0  退出
 """
 
@@ -111,7 +112,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate"],
+        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
     parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
@@ -128,6 +129,7 @@ def main(argv=None):
     parser.add_argument("--image-output", type=Path, help="提取和解密镜像的工作目录")
     parser.add_argument("--image-path", type=Path, help="已提取的 iPad OS DMG，可复用以跳过提取")
     parser.add_argument("--img4-tool", type=Path, help="本地 img4 可执行文件")
+    parser.add_argument("--ticket", type=Path, help="与现有启动包相同的本地设备 IM4M 票据")
     parser.add_argument("--use-built", action="store_true", help="trustcache 使用本工具新构建的八个组件")
     parser.add_argument("--force", action="store_true", help="verify 时忽略缓存")
     parser.add_argument("--execute", action="store_true", help="实际执行设备写入或引导（默认 dry-run）")
@@ -138,7 +140,7 @@ def main(argv=None):
     menu = args.action == "menu"
     actions = {
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -150,7 +152,7 @@ def main(argv=None):
                 if choice == "0":
                     return 0
                 if choice not in actions:
-                    print("请输入 0 至 16")
+                    print("请输入 0 至 17")
                     continue
                 action = actions[choice]
 
@@ -191,6 +193,16 @@ def main(argv=None):
                     root / "trustcache-built-candidate", root / "boot-candidate-v59",
                     built_binary_sources(cfg))
                 print(f"已组装 {len(result['files'])} 个离线候选文件。未封装设备票据，也没有可执行 boot.sh。")
+            elif action == "finalize-candidate":
+                cfg = settings(CONFIG)
+                if not args.ticket:
+                    raise ValueError("需要 --ticket 指定本地 IM4M 票据")
+                img4 = args.img4_tool or Path(_which("img4"))
+                root = Path(cfg["workspace"]) / "xr26-inspector"
+                source_bundle = boot.resolve_boot_script(cfg, args.existing_bundle).parent
+                result = ticketed_candidate.finalize_same_ticket(source_bundle,
+                    root / "boot-candidate-v59", args.ticket, img4)
+                print(f"已离线核对 {len(result['files'])} 个票据容器。当前设备 nonce 未验证，候选仍不可引导。")
             elif action == "adopt":
                 target = args.existing_bundle or ask_path("已有启动包目录 (包含 boot.sh)")
                 adopt_bundle(CONFIG, target)
