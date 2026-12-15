@@ -1,0 +1,204 @@
+"""Experimental first-stage XR26 volume population over maintenance USB SSH.
+
+This stage creates and populates only XR26-System, XR26-SysOS and XR26-AppOS.
+It does not edit native Preboot, Data roles, Baseband or calibration volumes.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shlex
+import subprocess
+import time
+from pathlib import Path
+
+from .ramdisk_deploy import build_ssh_opts
+from .system_plan import TARGETS
+from .volume_check import IDENTITY_COMMAND, VOLUME_COMMAND, assess, parse_volumes
+
+MOUNTS = {"XR26-System": "/mnt9", "XR26-SysOS": "/mnt10", "XR26-AppOS": "/mnt11"}
+EXPECTED_DEVICES = {"XR26-System": "/dev/disk1s9", "XR26-SysOS": "/dev/disk1s10",
+                    "XR26-AppOS": "/dev/disk1s11"}
+ORDER = ("XR26-SysOS", "XR26-AppOS", "XR26-System")
+
+
+def _quote(value: str) -> str:
+    return shlex.quote(value)
+
+
+def _marker_content(volume: str, digest: str, state: str) -> bytes:
+    return (json.dumps({"volume": volume, "sha384": digest, "state": state}, sort_keys=True) + "\n").encode()
+
+
+class USBRemote:
+    def __init__(self, key: Path, port: int = 2223):
+        if not key.is_file():
+            raise FileNotFoundError(key)
+        self.port = port
+        self.options = build_ssh_opts(key, port)
+        self.proxy = None
+
+    def __enter__(self):
+        self.proxy = subprocess.Popen(["iproxy", "-u", "XR26-RAM-DIAG", f"{self.port}:22"],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(30):
+                try:
+                    probe = subprocess.run(["ssh", *self.options, "echo XR26_SSH_READY"],
+                                           capture_output=True, text=True, timeout=12)
+                except subprocess.TimeoutExpired:
+                    continue
+                if probe.returncode == 0 and "XR26_SSH_READY" in probe.stdout:
+                    return self
+                if self.proxy.poll() is not None:
+                    break
+                time.sleep(1)
+            raise TimeoutError("维护环境 USB SSH 未就绪")
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+
+    def __exit__(self, *_):
+        if self.proxy is not None:
+            self.proxy.terminate()
+            try:
+                self.proxy.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.proxy.kill()
+                self.proxy.wait()
+            self.proxy = None
+
+    def run(self, command: str, data: bytes | None = None, timeout: int = 60) -> str:
+        process = subprocess.run(["ssh", *self.options, command], input=data,
+                                 capture_output=True, timeout=timeout)
+        if process.returncode:
+            raise RuntimeError(f"维护环境命令失败 ({process.returncode}): {command}\n"
+                               + process.stderr.decode(errors="replace"))
+        return process.stdout.decode(errors="replace")
+
+    def upload_verified(self, source: Path, destination: str, expected_sha384: str) -> None:
+        partial = destination + ".partial"
+        self.run(f"/bin/mkdir -p {_quote(str(Path(destination).parent))}")
+        with source.open("rb") as stream:
+            result = subprocess.run(["ssh", *self.options, f"/bin/cat > {_quote(partial)}"],
+                                    stdin=stream, capture_output=True, timeout=3600)
+        if result.returncode:
+            raise RuntimeError(f"镜像推送失败: {source.name}")
+        digest = hashlib.sha384()
+        process = subprocess.Popen(["ssh", *self.options, f"/bin/cat {_quote(partial)}"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            while chunk := process.stdout.read(8 * 1024**2):
+                digest.update(chunk)
+            stderr = process.stderr.read()
+            if process.wait(timeout=3600) or digest.hexdigest() != expected_sha384:
+                raise ValueError(f"设备镜像回读不符: {destination} {stderr.decode(errors='replace')}")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        self.run(f"/bin/mv {_quote(partial)} {_quote(destination)}")
+
+    def sync_image(self, staged: str, destination: str) -> str:
+        output = self.run(f"/usr/sbin/hdik -nomount {_quote(staged)}", timeout=120)
+        slices = re.findall(r"/dev/(disk\d+s\d+)", output)
+        if not slices:
+            raise ValueError(f"无法识别镜像设备节点: {staged}")
+        source_dev = "/dev/" + slices[-1]
+        disk_number = int(re.match(r"disk(\d+)", slices[-1]).group(1))
+        if disk_number <= 1:
+            raise ValueError("镜像源意外指向设备内部卷")
+        base = f"/dev/disk{disk_number}"
+        try:
+            self.run(f"/sbin/mount_apfs -o ro {_quote(source_dev)} /mnt1 || "
+                     f"/sbin/mount_hfs -o ro {_quote(source_dev)} /mnt1", timeout=120)
+            result = self.run(f"/usr/local/bin/xr26_fastcopy --sync-tree /mnt1 {_quote(destination)}",
+                              timeout=7200)
+            if not re.search(r"\berrors=0\b", result):
+                raise ValueError(f"复制工具未报告零错误: {destination}")
+            return result
+        finally:
+            try:
+                self.run("/usr/local/bin/xr26_fastcopy --umount /mnt1", timeout=120)
+            finally:
+                self.run(f"/usr/sbin/hdik -e {_quote(base)}", timeout=120)
+
+
+def _layout(remote) -> tuple[dict[str, str], dict]:
+    volumes = parse_volumes(remote.run(VOLUME_COMMAND))
+    result = assess(volumes, remote.run(IDENTITY_COMMAND))
+    if not result["layout_valid"]:
+        raise ValueError("原生卷布局不匹配: " + "; ".join(result["issues"]))
+    return volumes, result
+
+
+def populate(plan: dict, remote) -> dict:
+    """Populate only the three named XR26 volumes after live identity checks."""
+    volumes, before = _layout(remote)
+    for name, device in EXPECTED_DEVICES.items():
+        if name in volumes and volumes[name] != device:
+            raise ValueError(f"{name} 不在预期设备节点 {device}")
+        if name not in volumes and device in volumes.values():
+            raise ValueError(f"预期目标设备节点已被其他卷占用: {device}")
+    native_before = before["native_volumes"]
+    created = []
+    mounted = []
+    completed = []
+    try:
+        for name in EXPECTED_DEVICES:
+            if name not in volumes:
+                remote.run(f"/sbin/newfs_apfs -A -v {_quote(name)} /dev/disk1", timeout=120)
+                created.append(name)
+                volumes, after = _layout(remote)
+                if after["native_volumes"] != native_before or volumes.get(name) != EXPECTED_DEVICES[name]:
+                    raise ValueError(f"创建 {name} 后卷布局不符合预期，停止后续写入")
+                remote.run(f"/sbin/mount_apfs {_quote(EXPECTED_DEVICES[name])} {_quote(MOUNTS[name])}", timeout=120)
+                mounted.append(name)
+                marker = MOUNTS[name] + "/.xr26-install-state.json"
+                remote.run(f"/bin/cat > {_quote(marker)}",
+                           _marker_content(name, plan["target_volumes"][name]["sha384"], "in_progress"))
+        for name, device in EXPECTED_DEVICES.items():
+            if name not in mounted:
+                remote.run(f"/sbin/mount_apfs {_quote(device)} {_quote(MOUNTS[name])}", timeout=120)
+                mounted.append(name)
+        for name in ORDER:
+            record = plan["target_volumes"][name]
+            mount = MOUNTS[name]
+            marker = mount + "/.xr26-install-state.json"
+            existing = remote.run(f"/bin/cat {_quote(marker)} 2>/dev/null || true").strip()
+            expected_complete = _marker_content(name, record["sha384"], "complete").decode().strip()
+            expected_started = _marker_content(name, record["sha384"], "in_progress").decode().strip()
+            if existing == expected_complete:
+                completed.append(name)
+                continue
+            if existing and existing != expected_started:
+                raise ValueError(f"目标卷已有不匹配的安装标记: {name}")
+            if not existing and name not in created:
+                raise ValueError(f"已有 {name} 卷缺少安装标记，拒绝覆盖")
+            remote.run(f"/bin/cat > {_quote(marker)}", _marker_content(name, record["sha384"], "in_progress"))
+            stage_mount = "/mnt11" if name == "XR26-System" else "/mnt9"
+            staged = stage_mount + "/_xr26_stage/" + name + ".dmg"
+            remote.upload_verified(Path(record["image"]), staged, record["sha384"])
+            remote.sync_image(staged, mount)
+            remote.run(f"/bin/rm -f {_quote(staged)}")
+            remote.run(f"/bin/cat > {_quote(marker)}", _marker_content(name, record["sha384"], "complete"))
+            completed.append(name)
+    finally:
+        cleanup_errors = []
+        for name in reversed(mounted):
+            try:
+                remote.run(f"/usr/local/bin/xr26_fastcopy --umount {_quote(MOUNTS[name])}", timeout=120)
+            except Exception as error:
+                cleanup_errors.append(f"{name}: {error}")
+    if cleanup_errors:
+        raise RuntimeError("目标卷安全卸载失败: " + "; ".join(cleanup_errors))
+    for name, device in EXPECTED_DEVICES.items():
+        remote.run(f"/sbin/fsck_apfs -q -y {_quote(device)}", timeout=1200)
+    final_volumes, final = _layout(remote)
+    if final["native_volumes"] != native_before or any(
+            final_volumes.get(name) != device for name, device in EXPECTED_DEVICES.items()):
+        raise ValueError("安装后卷布局与原生卷位置发生变化")
+    return {"created": created, "completed": completed, "native_volume_names_unchanged": True,
+            "preboot_modified": False, "native_data_role_modified": False,
+            "boot_package_installed": False, "device_boot_verified": False}

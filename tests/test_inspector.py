@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, system_plan, ticketed_candidate, trustcache, volume_check
+from xr26_inspector import asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -393,3 +393,49 @@ class InspectorTests(unittest.TestCase):
         package = repo / "src/xr26_inspector/runtime"
         for source in (repo / "runtime").iterdir():
             self.assertEqual(source.read_bytes(), (package / source.name).read_bytes())
+
+    def test_new_xr_volumes_populate_without_native_commands(self):
+        class FakeRemote:
+            def __init__(self):
+                self.volumes = {name: f"/dev/disk1s{index}" for index, name in enumerate(system_plan.NATIVE_VOLUMES, 1)}
+                self.markers = {}
+                self.commands = []
+                self.uploads = []
+            def run(self, command, data=None, timeout=60):
+                self.commands.append(command)
+                if command == volume_check.VOLUME_COMMAND:
+                    return "\n".join(f"{path}:{name}" for name, path in self.volumes.items())
+                if command == volume_check.IDENTITY_COMMAND:
+                    return '"target-type" = <"N841">'
+                if command.startswith("/sbin/newfs_apfs"):
+                    name = command.split()[3]
+                    self.volumes[name] = system_deploy.EXPECTED_DEVICES[name]
+                if command.startswith("/bin/cat >"):
+                    self.markers[command.split(" > ", 1)[1]] = data.decode()
+                if command.startswith("/bin/cat "):
+                    return self.markers.get(command.split()[1], "")
+                return ""
+            def upload_verified(self, source, destination, expected_sha384):
+                self.uploads.append(destination)
+            def sync_image(self, staged, destination):
+                return "FASTCOPY_DONE errors=0"
+        plan = {"target_volumes": {name: {"image": str(self.root / (name + ".dmg")),
+                   "sha384": "a" * 96} for name in system_deploy.EXPECTED_DEVICES}}
+        remote = FakeRemote()
+        result = system_deploy.populate(plan, remote)
+        self.assertEqual(len(result["created"]), 3)
+        self.assertEqual(len(result["completed"]), 3)
+        self.assertTrue(result["native_volume_names_unchanged"])
+        import re
+        self.assertFalse(any(re.search(r"/dev/disk1s[1-8](?!\d)", cmd) and
+                             any(word in cmd for word in ("newfs", "--sync-tree", "/bin/cat >"))
+                             for cmd in remote.commands))
+        self.assertEqual(len(remote.uploads), 3)
+        resumed = system_deploy.populate(plan, remote)
+        self.assertEqual(resumed["created"], [])
+        self.assertEqual(len(remote.uploads), 3)
+        bad = FakeRemote()
+        bad.volumes["Data"] = "/dev/disk1s12"
+        with self.assertRaisesRegex(ValueError, "原生卷布局不匹配"):
+            system_deploy.populate(plan, bad)
+        self.assertFalse(any("newfs_apfs" in cmd for cmd in bad.commands))

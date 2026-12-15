@@ -65,6 +65,8 @@ Supplying `--img4-tool` also builds the separate offline TrustCache candidate wh
 
 `./xr26.sh volume-check` uses USB SSH in an already booted maintenance environment to read the APFS volume names and DeviceTree identity. It does not mount or write volumes. `install --execute` repeats this check before its first remote mount or file write and requires `XR26-System` to map to `disk1s9`. The current connected phone is not in a verified maintenance SSH state, so this remote check has not been exercised on it.
 
+`./xr26.sh populate-volumes` verifies the three system images and shows the read-only plan by default. Its `--execute` path is experimental and has not been run on the phone. It is limited to creating and filling `XR26-System`, `XR26-SysOS` and `XR26-AppOS` through maintenance SSH, with stream readback hashes, per-volume markers for resume, unmounts and fsck. It does not modify native Preboot or Data roles, install a boot package, or establish a successful iOS 26 boot.
+
 Run `./xr26.sh device` while the phone is booted normally and connected over USB to read its model, iOS version and build. It writes a local `device-baseline.json` with a hash of the device identifier and exits with an error if the expected XR 18.7.12 baseline cannot be confirmed. A paired host is required for this read-only check.
 
 No Apple firmware, signing tickets, or device-bound boot images are included in this repository.

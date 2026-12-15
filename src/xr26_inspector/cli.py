@@ -4,7 +4,7 @@ import shlex
 import zipfile
 from pathlib import Path
 
-from . import asset_stage, boot, boot_candidate, components_build, device_check, image_extract, image_mount, ramdisk_deploy, runtime_build, system_plan, ticketed_candidate, trustcache, volume_check
+from . import asset_stage, boot, boot_candidate, components_build, device_check, image_extract, image_mount, ramdisk_deploy, runtime_build, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
 from .config import CONFIG, HOME, TARGETS, firmware_folder, load, save, settings
 from .env_check import check
 from .env_check import _which
@@ -33,6 +33,7 @@ MENU = """
   17 Finalize Candidate · 用同一设备票据离线封装候选容器
   18 System Plan · 校验三份系统镜像与目标卷映射
   19 Volume Check · 只读检查维护环境 APFS 卷布局
+  20 Populate Volumes · 从三份镜像填充独立 XR26 卷
   0  退出
 """
 
@@ -119,7 +120,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check"],
+        choices=["menu", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="官方 IPSW 所在目录")
     parser.add_argument("--existing-bundle", type=Path, help="adopt 时导入的已有启动包目录")
@@ -150,7 +151,7 @@ def main(argv=None):
     menu = args.action == "menu"
     actions = {
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -162,7 +163,7 @@ def main(argv=None):
                 if choice == "0":
                     return 0
                 if choice not in actions:
-                    print("请输入 0 至 19")
+                    print("请输入 0 至 20")
                     continue
                 action = actions[choice]
 
@@ -213,7 +214,7 @@ def main(argv=None):
                 result = ticketed_candidate.finalize_same_ticket(source_bundle,
                     root / "boot-candidate-v59", args.ticket, img4)
                 print(f"已离线核对 {len(result['files'])} 个票据容器。当前设备 nonce 未验证，候选仍不可引导。")
-            elif action == "system-plan":
+            elif action in ("system-plan", "populate-volumes"):
                 cfg = settings(CONFIG)
                 image_root = args.image_output or Path(cfg["workspace"]) / "xr26-inspector" / "images"
                 images = {"phone-os": args.main_image or image_root / "phone-os/043-93104-010.dmg",
@@ -222,6 +223,15 @@ def main(argv=None):
                 report = Path(cfg["workspace"]) / "xr26-inspector" / "system-plan.json"
                 result = system_plan.plan_images(cfg, images, report)
                 print(f"三份镜像与所选 IPSW 清单匹配，总计 {sum(item['bytes'] for item in result['target_volumes'].values()):,} 字节。设备卷布局尚未验证。")
+                if action == "populate-volumes":
+                    do_exec = args.execute or (menu and ask_yes("确认已进入维护环境，并创建或填充三个独立 XR26 卷？"))
+                    if do_exec:
+                        print("实验性首阶段安装。仅创建或填充三个 XR26 卷；当前代码尚无实机执行记录，也不处理 Preboot、Data 角色或引导包。")
+                        key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
+                        with system_deploy.USBRemote(key) as remote:
+                            deployed = system_deploy.populate(result, remote)
+                        save(Path(cfg["workspace"]) / "xr26-inspector" / "system-populate-result.json", deployed)
+                        print(f"独立卷填充完成: {deployed['completed']}。尚未修改原生 Preboot 或 Data 角色，也未引导系统。")
             elif action == "volume-check":
                 cfg = settings(CONFIG)
                 key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
