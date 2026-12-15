@@ -47,6 +47,8 @@ After the maintenance environment is reachable, `volume-check` reads device iden
 
 `apfs-role-audit --block-file /path/to/local-backup.bin` checks the APSB magic and Fletcher-64 checksum, then prints the saved name, role and encryption flag. It does not discover live physical block addresses or change a role.
 
+`volume-check --apfs-raw` also reads the maintenance ramdisk's raw APFS container blocks. It locates volume superblocks through the current checkpoint, validates their checksums, and compares names to the BSD nodes. It requires the ramdisk's `xr26_roleblock read` helper. This path does not write blocks and has not yet been tested on the connected XR.
+
 `trustcache --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4` builds an offline candidate with the currently staged signed components. It does not make the existing boot package ready for installation or boot.
 
 `build-components --components-source /path/to/originals` builds four patched, signed binaries from local `.orig` files. `trustcache --use-built` then uses those four binaries plus the four newly compiled runtime libraries. Both commands record hashes, but the original binary source still needs to be matched against the selected IPSWs.

@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from xr26_inspector import apfs_role, asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
+from xr26_inspector import apfs_container, apfs_role, asset_stage, boot_candidate, cli, device_check, firmware_audit as fw, image_extract, image_mount, image_provenance, system_deploy, system_plan, ticketed_candidate, trustcache, volume_check
 from xr26_inspector.config import TARGETS, firmware_folder, settings
 
 
@@ -476,3 +476,41 @@ class InspectorTests(unittest.TestCase):
         block[0x3C4] = 0x20
         with self.assertRaisesRegex(ValueError, "Fletcher"):
             apfs_role.inspect_block(bytes(block))
+
+    def test_apfs_container_locates_volume_superblock(self):
+        blocks = {index: bytearray(4096) for index in (0, 2, 3, 4)}
+        nx = blocks[0]
+        nx[32:36] = b"NXSB"
+        struct.pack_into("<Q", nx, 16, 1)
+        struct.pack_into("<I", nx, 0x24, 4096)
+        struct.pack_into("<Q", nx, 0xA0, 2)
+        struct.pack_into("<I", nx, 0xB4, 1)
+        struct.pack_into("<Q", nx, 0xB8, 42)
+        struct.pack_into("<Q", nx, 0, apfs_role.fletcher64(nx))
+        struct.pack_into("<Q", blocks[2], 0x30, 3)
+        struct.pack_into("<I", blocks[2], 24, 0x4000000B)
+        struct.pack_into("<Q", blocks[2], 0, apfs_role.fletcher64(blocks[2]))
+        tree = blocks[3]
+        struct.pack_into("<I", tree, 24, 0x40000002)
+        struct.pack_into("<HHI", tree, 32, 0, 0, 1)
+        struct.pack_into("<HH", tree, 40, 0, 4)
+        struct.pack_into("<HH", tree, 56, 0, 16)
+        struct.pack_into("<QQ", tree, 60, 42, 1)
+        struct.pack_into("<Q", tree, 4088, 4)
+        struct.pack_into("<Q", tree, 0, apfs_role.fletcher64(tree))
+        volume = blocks[4]
+        volume[32:36] = b"APSB"
+        volume[0x2C0:0x2C5] = b"Data\0"
+        struct.pack_into("<H", volume, 0x3C4, 0x40)
+        struct.pack_into("<Q", volume, 0, apfs_role.fletcher64(volume))
+        reader = apfs_container.ContainerReader(lambda address: bytes(blocks[address]))
+        result = reader.volumes()
+        self.assertEqual([(entry["slot"], entry["physical_block"], entry["name"]) for entry in result],
+                         [(1, 4, "Data")])
+
+    def test_raw_role_records_must_match_device_nodes(self):
+        records = [{"slot": 2, "physical_block": 100, "name": "Data", "role": 0x40}]
+        with patch.object(volume_check.ContainerReader, "volumes", return_value=records):
+            self.assertEqual(volume_check.verify_raw_roles({"Data": "/dev/disk1s2"}, lambda _: b""), records)
+            with self.assertRaisesRegex(ValueError, "不一致"):
+                volume_check.verify_raw_roles({"Data": "/dev/disk1s9"}, lambda _: b"")

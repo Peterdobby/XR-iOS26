@@ -143,6 +143,7 @@ def main(argv=None):
     parser.add_argument("--sys-image", type=Path, help="iPad A12 SystemOS Cryptex DMG")
     parser.add_argument("--app-image", type=Path, help="iPhone 11 AppOS Cryptex DMG")
     parser.add_argument("--block-file", type=Path, action="append", help="只读审计本地 APFS 卷超级块备份，可重复指定")
+    parser.add_argument("--apfs-raw", action="store_true", help="volume-check 时通过维护环境原始块读取卷角色")
     parser.add_argument("--use-built", action="store_true", help="trustcache 使用本工具新构建的八个组件")
     parser.add_argument("--force", action="store_true", help="verify 时忽略缓存")
     parser.add_argument("--execute", action="store_true", help="实际执行设备写入或引导（默认 dry-run）")
@@ -237,7 +238,7 @@ def main(argv=None):
             elif action == "volume-check":
                 cfg = settings(CONFIG)
                 key = args.ssh_key or firmware_folder(cfg) / "work/ram-tests/private/control_ssh_rsa"
-                result = volume_check.inspect(key)
+                result = volume_check.inspect(key, raw_roles=args.apfs_raw)
                 save(Path(cfg["workspace"]) / "xr26-inspector" / "volume-check.json", result)
                 print(f"设备卷布局检查 {'通过' if result['layout_valid'] else '失败'}，XR26 卷: {result['target_volumes']}")
                 if not result["layout_valid"]:

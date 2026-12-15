@@ -6,6 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from .apfs_container import ContainerReader
 from .ramdisk_deploy import build_ssh_opts
 from .system_plan import NATIVE_VOLUMES, TARGETS
 
@@ -46,7 +47,17 @@ def assess(volumes: dict[str, str], identity: str) -> dict:
             "device_ecid_verified": False, "issues": issues, "read_only": True}
 
 
-def inspect(ssh_key: Path, port: int = 2223, timeout: int = 30) -> dict:
+def verify_raw_roles(volumes: dict[str, str], read_block) -> list[dict]:
+    records = ContainerReader(read_block).volumes()
+    for record in records:
+        node = f"/dev/disk1s{record['slot']}"
+        if volumes.get(record["name"]) != node:
+            raise ValueError(f"APFS 原始块与设备卷名不一致: {record['name']} {node}")
+    return records
+
+
+def inspect(ssh_key: Path, port: int = 2223, timeout: int = 30,
+            raw_roles: bool = False) -> dict:
     if not ssh_key.is_file():
         raise FileNotFoundError(ssh_key)
     proxy = subprocess.Popen(["iproxy", "-u", "XR26-RAM-DIAG", f"{port}:22"],
@@ -60,7 +71,17 @@ def inspect(ssh_key: Path, port: int = 2223, timeout: int = 30) -> dict:
                 volumes = parse_volumes(result.stdout)
                 identity = subprocess.run(["ssh", *options, IDENTITY_COMMAND], capture_output=True,
                                           text=True, timeout=12, check=True).stdout
-                return assess(volumes, identity)
+                report = assess(volumes, identity)
+                if raw_roles:
+                    def read_block(address: int) -> bytes:
+                        command = f"/usr/local/bin/xr26_roleblock read {address}"
+                        response = subprocess.run(["ssh", *options, command], capture_output=True, timeout=20)
+                        if response.returncode or len(response.stdout) != 4096:
+                            raise RuntimeError(f"APFS 原始块读取失败: {address}")
+                        return response.stdout
+                    report["raw_volumes"] = verify_raw_roles(volumes, read_block)
+                    report["volume_roles_verified"] = True
+                return report
             if proxy.poll() is not None:
                 raise RuntimeError("iproxy 在设备连接前退出")
             time.sleep(1)
