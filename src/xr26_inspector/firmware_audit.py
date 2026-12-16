@@ -11,23 +11,23 @@ def inventory(path: Path) -> dict:
     with zipfile.ZipFile(path) as archive:
         entries = archive.infolist()
         if len(set(archive.namelist())) != len(entries):
-            raise ValueError(f"{path.name} 含重复条目")
+            raise ValueError(f"{path.name} contains duplicate entries")
         try:
             info = archive.getinfo("BuildManifest.plist")
             if info.file_size > 32 * 1024**2:
-                raise ValueError("清单过大")
+                raise ValueError("BuildManifest is too large")
             manifest = plistlib.loads(archive.read(info))
             products = manifest["SupportedProductTypes"]
             version = manifest["ProductVersion"]
             build = manifest["ProductBuildVersion"]
             if not isinstance(products, list) or not all(isinstance(p, str) for p in products):
-                raise ValueError("机型列表无效")
+                raise ValueError("Invalid supported product list")
             roles = [k for k, (_, v, b, ids) in TARGETS.items()
                      if (version, build) == (v, b) and ids.intersection(products)]
         except Exception as exc:
-            raise ValueError(f"{path.name} 无法解析 BuildManifest.plist ({exc})") from exc
+            raise ValueError(f"Cannot parse BuildManifest.plist in {path.name} ({exc})") from exc
         if len(roles) != 1:
-            raise ValueError(f"{path.name} 不匹配目标 {products} {version} ({build})")
+            raise ValueError(f"{path.name} does not match a required target: {products} {version} ({build})")
         return dict(role=roles[0], version=version, build=build, products=products,
                     entries=[dict(name=e.filename, size=e.file_size, crc32=f"{e.CRC:08x}")
                              for e in entries])
@@ -64,40 +64,40 @@ def audit(config: dict, log, *, full=False, force=False):
         stamp = fingerprint(path)
         item = inventory(path)
         if item["role"] != key:
-            raise ValueError(f"{key} 选择了错误的固件 {path.name}")
+            raise ValueError(f"Wrong firmware selected for {key}: {path.name}")
         item["fingerprint"] = stamp
-        log.info("%s  %s (%s)  %d 个条目", path.name, item["version"], item["build"],
+        log.info("%s  %s (%s)  %d entries", path.name, item["version"], item["build"],
                  len(item["entries"]))
         old = cache.get(key)
         if not isinstance(old, dict) or old.get("fingerprint") != stamp:
             old = {}
         if full:
             if old.get("crc_ok") is True and isinstance(old.get("sha256"), str) and len(old["sha256"]) == 64:
-                log.info("复用已完成校验 %s", key)
+                log.info("Reusing completed verification for %s", key)
                 item.update(crc_ok=True, sha256=old["sha256"])
             else:
                 if isinstance(old.get("sha256"), str) and len(old["sha256"]) == 64:
                     item["sha256"] = old["sha256"]
                 else:
-                    log.info("计算 SHA-256 %s", key)
+                    log.info("Calculating SHA-256 for %s", key)
                     item["sha256"] = digest(path)
                     if fingerprint(path) != stamp:
-                        raise ValueError("读取期间固件发生变化，请重试")
+                        raise ValueError("Firmware changed during read; retry")
                     cache[key] = dict(fingerprint=stamp, sha256=item["sha256"])
                     save(state, cache)
-                log.info("逐项检查 ZIP CRC %s", key)
+                log.info("Checking ZIP CRC for %s", key)
                 with zipfile.ZipFile(path) as archive:
                     bad = archive.testzip()
                     if bad is not None:
-                        raise ValueError(f"{path.name} CRC 校验失败 {bad}")
+                        raise ValueError(f"CRC check failed for {path.name}: {bad}")
                 item["crc_ok"] = True
         if fingerprint(path) != stamp:
-            raise ValueError(f"{path.name} 读取期间发生变化")
+            raise ValueError(f"{path.name} changed during read")
         if full:
             cache[key] = {k: item[k] for k in ("fingerprint", "sha256", "crc_ok")}
             save(state, cache)
         report[key] = item
     output = root / ("verified.json" if full else "inventory.json")
     save(output, report)
-    log.info("报告已保存 %s", output)
+    log.info("Report saved to %s", output)
     return report

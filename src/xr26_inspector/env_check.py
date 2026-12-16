@@ -13,7 +13,7 @@ def _which(name: str) -> str:
         p = Path(d) / name
         if p.is_file():
             return str(p)
-    return "未发现"
+    return "not found"
 
 
 def check(folder: Path) -> dict:
@@ -21,7 +21,7 @@ def check(folder: Path) -> dict:
         folder = folder.parent
     tools = {name: _which(name) for name in
              "xcodebuild clang codesign ldid ipsw img4 irecovery iproxy ssh tsschecker usbliter8ctl mtree idevice_id ideviceinfo".split()}
-    sdk = "未发现"
+    sdk = "not found"
     if platform.system() == "Darwin" and shutil.which("xcrun"):
         try:
             result = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"],
@@ -29,7 +29,7 @@ def check(folder: Path) -> dict:
             if result.returncode == 0:
                 sdk = result.stdout.strip()
         except (OSError, subprocess.TimeoutExpired):
-            sdk = "检测失败"
-    return {"系统": platform.platform(), "磁盘路径": folder,
-            "可用空间": f"{shutil.disk_usage(folder).free / 1024**3:.1f} GiB",
+            sdk = "check failed"
+    return {"System": platform.platform(), "Disk path": folder,
+            "Free space": f"{shutil.disk_usage(folder).free / 1024**3:.1f} GiB",
             "iOS SDK": sdk, **tools}

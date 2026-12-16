@@ -34,6 +34,17 @@ class InspectorTests(unittest.TestCase):
         self.assertEqual(settings(path), self.config)
         self.assertTrue((self.root / "xr26-inspector/verified.json").exists())
 
+    def test_configure_rejects_executable_workspace_and_accepts_escaped_comma(self):
+        config_path = self.root / "config.json"
+        executable = self.root / "ipsw"
+        executable.write_bytes(b"tool")
+        xr = Path(self.config["xr"])
+        escaped = str(xr).replace(",", "\\,")
+        with patch("builtins.input", side_effect=[str(executable), str(self.root), escaped, "", ""]), patch("builtins.print"):
+            cli.configure(config_path, self.root)
+        self.assertEqual(settings(config_path)["workspace"], str(self.root))
+        self.assertEqual(settings(config_path)["xr"], str(xr))
+
     def test_advanced_menu_returns_to_main(self):
         with patch("builtins.input", side_effect=["a", "0", "0"]), patch("builtins.print"):
             self.assertEqual(cli.main([]), 0)
@@ -48,7 +59,7 @@ class InspectorTests(unittest.TestCase):
         other = self.root / "other"
         other.mkdir()
         self.config["phone"] = str(other / "phone.ipsw")
-        with self.assertRaisesRegex(ValueError, "同一目录"):
+        with self.assertRaisesRegex(ValueError, "different directories"):
             firmware_folder(self.config)
 
     def test_crc_failure(self):
@@ -192,7 +203,7 @@ class InspectorTests(unittest.TestCase):
         sources = cli.built_binary_sources(self.config)
         self.assertEqual(len(sources), 8)
         sources["xrcam.dylib"].write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "报告不符"):
+        with self.assertRaisesRegex(ValueError, "does not match its report"):
             cli.built_binary_sources(self.config)
 
     def test_mounted_image_matches_selected_ipsw_manifest(self):

@@ -29,7 +29,7 @@ def load(path: Path) -> dict:
         return {}
     data = json.loads(path.read_text(encoding="utf8"))
     if not isinstance(data, dict):
-        raise ValueError(f"JSON 格式错误 {path}")
+        raise ValueError(f"Invalid JSON object: {path}")
     return data
 
 
@@ -37,7 +37,7 @@ def settings(path: Path) -> dict:
     data = load(path)
     if data and any(not isinstance(data.get(k), str) or not Path(data[k]).is_absolute()
                     for k in (*TARGETS, "workspace")):
-        raise ValueError(f"配置无效 {path}，请通过菜单 2 重新配置")
+        raise ValueError(f"Invalid configuration {path}; use menu option 2 to configure again")
     return data
 
 
@@ -45,5 +45,5 @@ def firmware_folder(config: dict) -> Path:
     """Locate a shared parent for the three selected local IPSWs."""
     folders = {Path(config[key]).resolve().parent for key in TARGETS}
     if len(folders) != 1:
-        raise ValueError("三份 IPSW 不在同一目录，请显式指定暂存、SSH 密钥和维护启动包路径")
+        raise ValueError("The three IPSWs are in different directories; provide explicit staging and tool paths")
     return folders.pop()
