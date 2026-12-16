@@ -189,6 +189,36 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
     return report
 
 
+def finalize_raw_candidates(config: dict, ticket: Path, img4_tool: Path) -> dict:
+    """Ticket both source-built bundles after an offline raw build."""
+    root = Path(config["workspace"]) / "xr26-inspector"
+    report_path = root / "make-custom.json"
+    report = load(report_path)
+    chain = report.get("source_bootchain") or {}
+    if report.get("offline_prepared") is not True or not chain.get("disk_raw") or not chain.get("maintenance_raw"):
+        raise ValueError("Run make-custom to build both raw boot bundles first")
+    for role, key in (("disk", "disk_raw"), ("maintenance", "maintenance_raw")):
+        source = Path(chain[key])
+        boot.validate_bundle(source)
+        if load(source / "readback.json").get("input_ipsw_sha256") != report.get("ipsw_sha256"):
+            raise ValueError(f"{role} source bundle does not match the selected IPSWs")
+    disk_final = root / "boot-candidate-v59"
+    maintenance_final = root / "maintenance-candidate-v12o"
+    bootchain_build.finalize_source_bundle(Path(chain["disk_raw"]), disk_final, ticket, img4_tool, role="disk")
+    bootchain_build.finalize_source_bundle(Path(chain["maintenance_raw"]), maintenance_final,
+                                           ticket, img4_tool, role="maintenance")
+    disk_proof = boot_transport.validate_disk(disk_final)
+    maintenance_proof = boot_transport.validate_maintenance(maintenance_final)
+    if disk_proof["target"] != maintenance_proof["target"]:
+        raise ValueError("Disk and maintenance tickets target different devices")
+    chain.update(disk_final=str(disk_final), maintenance_final=str(maintenance_final), ticketed=True)
+    report.update(source_bootchain=chain, boot_candidates_ready=True,
+                  disk_candidate=str(disk_final), maintenance_candidate=str(maintenance_final),
+                  ticket_sha256={"disk": sha256(ticket), "maintenance": sha256(ticket)})
+    save(report_path, report)
+    return report
+
+
 def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
           execute: bool = False, maintenance_ready: bool = False,
           serial: Path | None = None) -> dict:

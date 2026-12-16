@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 from . import device_tree_build, iboot_build, kernel_build, ramdisk_build
+from .boot import validate_bundle
 from .config import load, save
 from .source_boot import digest
 from .ticket_meta import inspect_ticket
@@ -212,8 +213,13 @@ def _extract_payload(img4_tool: Path, source: Path, destination: Path) -> None:
 
 def finalize_source_bundle(source_dir: Path, output_dir: Path, ticket: Path, img4_tool: Path,
                            *, role: str) -> dict:
+    if role not in {"disk", "maintenance"}:
+        raise ValueError(f"Unsupported boot candidate role: {role}")
     if not source_dir.is_dir() or not ticket.is_file() or not img4_tool.is_file():
-        raise FileNotFoundError("缺少源启动包、设备票据或 img4 工具")
+        raise FileNotFoundError("Missing source boot bundle, device ticket, or img4 tool")
+    validate_bundle(source_dir)
+    if load(source_dir / "readback.json").get("boot_mode") != role:
+        raise ValueError(f"Source bundle boot mode does not match {role}")
     info = inspect_ticket(ticket)
     containers = DISK_CONTAINERS if role == "disk" else MAINTENANCE_CONTAINERS
     output_dir.mkdir(parents=True, exist_ok=True)

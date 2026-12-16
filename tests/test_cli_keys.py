@@ -10,6 +10,37 @@ from xr26_inspector.config import save
 
 
 class CliKeyTests(unittest.TestCase):
+    def test_flash_fetch_tickets_raw_bundles_before_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = {"workspace": directory, **{role: str(root / f"{role}.ipsw")
+                                                  for role in ("xr", "ipad", "phone")}}
+            config_file = root / "config.json"
+            save(config_file, config)
+            save(root / "xr26-inspector/make-custom.json", {
+                "offline_prepared": True, "boot_candidates_ready": False,
+                "source_bootchain": {"disk_raw": str(root / "disk"),
+                                     "maintenance_raw": str(root / "maintenance")}})
+            ticket = root / "ticket.im4m"
+            ticket.write_bytes(b"ticket fixture")
+            tool = root / "tool"
+            tool.write_bytes(b"tool fixture")
+            order = []
+            def finalize(*_):
+                order.append("finalize")
+            def flash(*_, **__):
+                order.append("flash")
+                return {"completed": [], "planned_files": 1}
+            with patch.object(cli, "CONFIG", config_file), patch.object(
+                    cli, "_which", return_value=str(tool)), patch.object(
+                    cli, "ssh_private_key_path", return_value=tool), patch.object(
+                    cli.ticket_fetch, "fetch", return_value={"ticket": str(ticket)}), patch.object(
+                    cli.workflow, "finalize_raw_candidates", side_effect=finalize), patch.object(
+                    cli.workflow, "flash", side_effect=flash), patch(
+                    "builtins.input", side_effect=["f", "y", "y", "n", "0"]), patch("builtins.print"):
+                self.assertEqual(cli.main([]), 0)
+            self.assertEqual(order, ["finalize", "flash"])
+
     def test_menu_make_custom_selects_local_ticket_and_matching_key(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

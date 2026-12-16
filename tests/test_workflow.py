@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from xr26_inspector import workflow
-from xr26_inspector.config import save
+from xr26_inspector.config import load, save
 
 
 class FakeRemote:
@@ -43,6 +43,37 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result["planned_files"], 218)
         self.assertFalse(result["device_write_performed"])
         remote.assert_not_called()
+
+    def test_ticket_raw_candidates_after_build_without_device_writes(self):
+        root = self.root / "xr26-inspector"
+        hashes = {"xr": "a", "ipad": "b", "phone": "c"}
+        sources = {}
+        for role in ("disk", "maintenance"):
+            folder = root / f"source-{role}"
+            folder.mkdir(parents=True)
+            payload = folder / "payload"
+            payload.write_bytes(role.encode())
+            import hashlib
+            save(folder / "readback.json", {"offline_verified": True, "boot_mode": role,
+                "input_ipsw_sha256": hashes,
+                "files": {"payload": {"bytes": payload.stat().st_size,
+                                     "sha256": hashlib.sha256(payload.read_bytes()).hexdigest()}}})
+            (folder / "boot.sh").write_text("#!/bin/sh\n")
+            sources[f"{role}_raw"] = str(folder)
+        save(root / "make-custom.json", {"offline_prepared": True,
+            "boot_candidates_ready": False, "ipsw_sha256": hashes,
+            "source_bootchain": sources})
+        ticket = root / "ticket.im4m"
+        ticket.write_bytes(b"ticket")
+        with patch.object(workflow.bootchain_build, "finalize_source_bundle") as finalize, patch.object(
+                workflow.boot_transport, "validate_disk", return_value={"target": {"ECID": 123}}), patch.object(
+                workflow.boot_transport, "validate_maintenance", return_value={"target": {"ECID": 123}}):
+            result = workflow.finalize_raw_candidates(self.config, ticket, root / "img4")
+        self.assertEqual(finalize.call_count, 2)
+        self.assertTrue(result["boot_candidates_ready"])
+        self.assertTrue(result["source_bootchain"]["ticketed"])
+        self.assertEqual(load(root / "make-custom.json")["ticket_sha256"]["disk"],
+                         result["ticket_sha256"]["disk"])
 
     def test_flash_execute_orders_stages_and_saves_checkpoint(self):
         order = []

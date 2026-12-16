@@ -392,10 +392,10 @@ def main(argv=None):
                 if do_exec and fetch_for_flash and not args.maintenance_ready:
                     root = Path(cfg["workspace"]) / "xr26-inspector"
                     manifest = load(root / "make-custom.json")
-                    if manifest.get("boot_candidates_ready") is not True:
-                        raise ValueError("Boot candidates are incomplete; run make-custom first")
-                    sources = manifest.get("source_bundles") or {}
-                    source_bundle = Path(sources["maintenance"])
+                    chain = manifest.get("source_bootchain") or {}
+                    if manifest.get("boot_candidates_ready") is not True and not (
+                            chain.get("disk_raw") and chain.get("maintenance_raw")):
+                        raise ValueError("Boot inputs are incomplete; run make-custom first")
                     img4 = args.img4_tool or Path(_which("img4"))
                     if menu:
                         img4 = menu_tool_path("img4", img4)
@@ -407,14 +407,20 @@ def main(argv=None):
                         irecovery_tool = menu_tool_path("irecovery", irecovery_tool)
                         tss_tool = menu_tool_path("tsschecker", tss_tool)
                     fresh = ticket_fetch.fetch(cfg, irecovery_tool, tss_tool, root / "private-tickets")
-                    chain = manifest.get("source_bootchain") or {}
-                    if chain.get("source_only") or chain.get("disk_raw"):
-                        bootchain_build.finalize_source_bundle(Path(chain["maintenance_raw"]),
-                            root / "maintenance-candidate-v12o", Path(fresh["ticket"]), img4,
-                            role="maintenance")
+                    fresh_ticket = Path(fresh["ticket"])
+                    if chain.get("disk_raw") and chain.get("maintenance_raw"):
+                        if manifest.get("boot_candidates_ready") is not True:
+                            workflow.finalize_raw_candidates(cfg, fresh_ticket, img4)
+                            print("Both raw boot bundles were ticketed and verified for the current XR.")
+                        else:
+                            bootchain_build.finalize_source_bundle(Path(chain["maintenance_raw"]),
+                                root / "maintenance-candidate-v12o", fresh_ticket, img4,
+                                role="maintenance")
                     else:
+                        sources = manifest.get("source_bundles") or {}
+                        source_bundle = Path(sources["maintenance"])
                         ticketed_candidate.finalize_with_ticket(source_bundle,
-                            root / "maintenance-candidate-v12o", Path(fresh["ticket"]), img4, allow_fresh=True)
+                            root / "maintenance-candidate-v12o", fresh_ticket, img4, allow_fresh=True)
                 state = workflow.flash(cfg, loader=loader,
                     irecovery=irecovery, ssh_key=key,
                     execute=do_exec, maintenance_ready=args.maintenance_ready,
