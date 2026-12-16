@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+
+bin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+archive="$bin_dir/host/macos/ipsw_3.1.761_universal.tar.gz"
+archive_sha=9ed8f1bd1325eb5f375a8912253db2eb650b91267482822713700979623168d7
+binary_sha=c31090a5189967cbe2643410b23ea52b4f44343716fb582a15d535ad102a8940
+cache_base=${XDG_CACHE_HOME:-"$HOME/Library/Caches"}
+cache_dir="$cache_base/xr26-inspector"
+binary="$cache_dir/ipsw-3.1.761"
+
+sha256_file() {
+    shasum -a 256 "$1" | awk '{print $1}'
+}
+
+if [ ! -x "$binary" ] || [ "$(sha256_file "$binary")" != "$binary_sha" ]; then
+    if [ "$(sha256_file "$archive")" != "$archive_sha" ]; then
+        echo "Bundled ipsw archive failed SHA-256 verification" >&2
+        exit 1
+    fi
+    mkdir -p "$cache_dir"
+    temporary=$(mktemp "$cache_dir/.ipsw.XXXXXXXX")
+    trap 'rm -f "$temporary"' EXIT HUP INT TERM
+    tar -xOzf "$archive" ipsw > "$temporary"
+    if [ "$(sha256_file "$temporary")" != "$binary_sha" ]; then
+        echo "Extracted ipsw binary failed SHA-256 verification" >&2
+        exit 1
+    fi
+    chmod 755 "$temporary"
+    mv -f "$temporary" "$binary"
+    trap - EXIT HUP INT TERM
+fi
+
+exec "$binary" "$@"

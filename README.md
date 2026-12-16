@@ -15,9 +15,13 @@ For three locally downloaded official IPSWs, use the two main commands:
 
 ```sh
 ./xr26.sh configure --firmware-dir /path/to/official-ipsws
-./xr26.sh make-custom --ipsw-tool /path/to/ipsw --img4-tool /path/to/img4
+./xr26.sh make-custom --fetch-ticket --ssh-key ~/.ssh/id_ed25519
 ./xr26.sh flash
 ```
+
+For `--fetch-ticket`, put the target XR in usbliter8 pwned DFU first. `make-custom` can also use `--ticket /path/to/current.im4m`. Without a current ticket it builds raw inputs, then `flash` stops before any device write.
+
+The GitHub checkout includes macOS host executables for `ipsw`, `img4`, and `tsschecker` in [`bin/`](bin/README.md). The CLI detects them automatically. The pinned `ipsw` universal archive is unpacked into the user's cache on first use. Install the usbliter8 remote app separately for `usbliter8ctl`; `irecovery`, `iproxy`, `ldid`, and Xcode are also required for their respective stages.
 
 Interactive menu order: choose `1` to inspect host tools and free space, `2` to select a **directory** for the workspace and the three IPSWs, then `8` to verify the firmware. Press Enter at an IPSW prompt to accept its displayed path. Paste filesystem paths directly; shell-escaped commas such as `iPhone11\\,8` are also accepted. Choose `M` to build locally. The menu asks for missing `ipsw`/`img4` paths, an SSH private key, and whether to fetch a ticket from the XR in pwned DFU, select a local IM4M, or stop after raw bundle construction. Choose `F` after a ticketed build. Answer `N` at its installation prompt to run the no-write preflight; answer `y` only when ready for the device write stages. For execution, the menu asks for USB tools and offers to refresh the ticket for the current DFU nonce. `A` exposes individual stages for resume and inspection.
 

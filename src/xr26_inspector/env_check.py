@@ -5,6 +5,15 @@ from pathlib import Path
 
 
 def _which(name: str) -> str:
+    if name in {"ipsw", "img4", "tsschecker"}:
+        checkout = Path(__file__).resolve().parents[2] / "bin" / name
+        if checkout.is_file():
+            return str(checkout)
+    if name == "usbliter8ctl":
+        for folder in (Path("/Applications"), Path.home() / "Applications", Path.home() / "Desktop"):
+            candidate = folder / "usbliter8 remote.app/Contents/Resources/Tools/usbliter8ctl"
+            if candidate.is_file():
+                return str(candidate)
     extra = ["/opt/local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
     found = shutil.which(name)
     if found:

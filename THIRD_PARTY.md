@@ -14,4 +14,14 @@ The read-only `apfs_container.py` and `apfs_role.py` modules use published APFS 
 
 `src/xr26_inspector/display_transplant.py` contains the source-level Mach-O fileset relocation algorithm migrated from the user's reviewed XR research source. It operates on kernels extracted from the selected IPSWs and does not contain Apple kernel bytes. The small `vendor/ssh-minimal.tar.gz` payload contains only arm64 Dropbear/Dropbearkey binaries and a generic host key, reduced from the MIT-licensed ICH/SSHRD payload. Its hash and provenance are recorded in `vendor/SSH_PAYLOAD_NOTICE.md`; it contains no Apple system utility, firmware, ticket, private key or device identifier.
 
-The optional `fetch-ticket` command invokes a user-provided `tsschecker` executable and Apple's TSS endpoint. No `tsschecker` binary, device IM4M, SHSH response, private key or local ticket cache is included in the repository. The ICH A12 Ramdisk checkout was consulted as a build and ticket-input reference; its bundled device-bound files were not copied.
+The optional `fetch-ticket` command invokes the bundled or a user-provided `tsschecker` executable and Apple's TSS endpoint. No device IM4M, SHSH response, private key or local ticket cache is included in the repository. The ICH A12 Ramdisk checkout was consulted as a build and ticket-input reference; its bundled device-bound files were not copied.
+
+## Bundled host executables
+
+`bin/host/macos/ipsw_3.1.761_universal.tar.gz` is the unmodified [blacktop/ipsw v3.1.761 macOS universal release](https://github.com/blacktop/ipsw/releases/tag/v3.1.761), licensed under MIT. Its SHA-256 is `9ed8f1bd1325eb5f375a8912253db2eb650b91267482822713700979623168d7`, matching the release checksum. The extracted executable is checked against SHA-256 `c31090a5189967cbe2643410b23ea52b4f44343716fb582a15d535ad102a8940` before use.
+
+`bin/host/macos/{x86_64,arm64}/img4` are generic img4lib binaries from the [Legacy iOS Kit](https://github.com/LukeZGD/Legacy-iOS-Kit) toolchain. They are kept as independent executables with the distributor's GPL-3.0 text in `bin/licenses/Legacy-iOS-Kit-GPL-3.0.txt`. The img4lib source is credited to [xerub](https://github.com/xerub/img4lib). The x86_64 and arm64 SHA-256 values are `d41163e119470518f3204d75ee941ee51148c55bf1e6ed222b7e68e0461d2378` and `140bb356f0dc03889e48fb8a1422de4e47d64484e2a78d0c6662ef6a19998512`.
+
+`bin/host/macos/tsschecker` is a generic universal binary from the surrealra1n toolchain; upstream [1Conan/tsschecker](https://github.com/1Conan/tsschecker) is LGPL-3.0. The license text is in `bin/licenses/tsschecker-LGPL-3.0.txt`. The binary SHA-256 is `f521bd6dee66365806d8bf65603a3f613e40f26b9129bf72c0702d1960fa238e`.
+
+The [usbliter8 remote app](https://github.com/marksvia/usbliter8Remote) uses PolyForm Noncommercial licensing. Its `usbliter8ctl` binary is not redistributed here; the CLI detects a separately installed app or accepts `--loader`. No device-bound files from that app are included.
