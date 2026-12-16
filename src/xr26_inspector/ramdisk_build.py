@@ -22,8 +22,10 @@ SSH_ENTRIES = (
 SSH_TAR_SHA256 = "4ab7c6aeacd57f694da99aebc665d48c99b72e9309769a51e00caddda6971606"
 
 
-def _plist_mount(image: Path, *, readonly: bool = False) -> tuple[str, Path]:
-    command = ["hdiutil", "attach", "-nobrowse", "-owners", "on" if readonly else "off", "-plist"]
+def _plist_mount(image: Path, *, readonly: bool = False,
+                 owners_on: bool | None = None) -> tuple[str, Path]:
+    owners = readonly if owners_on is None else owners_on
+    command = ["hdiutil", "attach", "-nobrowse", "-owners", "on" if owners else "off", "-plist"]
     if readonly:
         command.append("-readonly")
     attached = plistlib.loads(subprocess.check_output([*command, str(image)]))
@@ -99,17 +101,21 @@ def build(ramdisk_raw: Path, helper: Path, ssh_payload: Path, ssh_public_key: Pa
           output: Path, ipsw_tool: Path, img4_tool: Path, *, force: bool = False) -> dict:
     service_source = Path(__file__).resolve().parent / "device/xr26_maintenance_init.c"
     service_entitlements = Path(__file__).resolve().parent / "device/xr26_maintenance_init.entitlements.plist"
+    builder_source = Path(__file__).resolve()
     for path in (ramdisk_raw, helper, ssh_payload, ssh_public_key, ipsw_tool, img4_tool,
-                 service_source, service_entitlements):
+                 service_source, service_entitlements, builder_source):
         if not path.is_file():
             raise FileNotFoundError(path)
     if digest(ssh_payload) != SSH_TAR_SHA256:
         raise ValueError("SSH payload SHA-256 不符，拒绝使用未知设备二进制")
+    key = ssh_public_key.read_bytes().strip()
+    if not key.startswith(b"ssh-rsa ") or b"\n" in key:
+        raise ValueError("Maintenance Dropbear requires a single RSA public key")
     output.mkdir(parents=True, exist_ok=True)
     report_path = output / "ramdisk-build.json"
     inputs = {str(path.resolve()): digest(path) for path in
               (ramdisk_raw, helper, ssh_payload, ssh_public_key, ipsw_tool,
-               service_source, service_entitlements)}
+               service_source, service_entitlements, builder_source)}
     service = output / "xrdiag"
     old = load(report_path) if not force else {}
     if (old.get("inputs") == inputs and old.get("offline_verified") is True
@@ -129,6 +135,29 @@ def build(ramdisk_raw: Path, helper: Path, ssh_payload: Path, ssh_public_key: Pa
         template_binary = mount / "usr/local/bin/restored_external"
         if not template_job.is_file() or not template_binary.is_file():
             raise FileNotFoundError("Official ramdisk restore templates are missing")
+        var_dir = mount / "private/var"
+        root_dir = var_dir / "root"
+        root_ssh = root_dir / ".ssh"
+        root_template = var_dir / "tmp"
+        ssh_template = var_dir / "logs"
+        key_template = jobs / "com.apple.ReportCrash.plist"
+        if (root_dir.exists() or not root_template.is_dir() or not ssh_template.is_dir()
+                or list(root_template.iterdir())
+                or not key_template.is_file()):
+            raise ValueError("Official ramdisk lacks the reviewed root-owned SSH templates")
+        removed_jobs.append({"path": "/System/Library/LaunchDaemons/com.apple.ReportCrash.plist",
+                             "sha256": digest(key_template), "reused_as": "/private/var/root/.ssh/authorized_keys"})
+        root_template.rename(root_dir)
+        ssh_template.rename(root_ssh)
+        root_dir.chmod(0o755)
+        root_ssh.chmod(0o700)
+        (var_dir / "tmp").mkdir(mode=0o777)
+        (var_dir / "logs").mkdir(mode=0o755)
+        key_template.write_bytes(key + b"\n")
+        key_template.chmod(0o600)
+        root_key = key_template.rename(root_ssh / "authorized_keys")
+        injected.append({"path": "/private/var/root/.ssh/authorized_keys",
+                         "bytes": root_key.stat().st_size, "sha256": digest(root_key), "mode": "0o600"})
         for job in jobs.glob("*.plist"):
             if job != template_job:
                 removed_jobs.append({"path": "/" + str(job.relative_to(mount)),
@@ -149,9 +178,6 @@ def build(ramdisk_raw: Path, helper: Path, ssh_payload: Path, ssh_public_key: Pa
                          "cdhashes": [item[0].hex() for item in code_directory_hashes(helper)]})
         authorized = mount / "private/var/mobile/.ssh/authorized_keys"
         authorized.parent.mkdir(parents=True, exist_ok=True)
-        key = ssh_public_key.read_bytes().strip()
-        if not key.startswith(b"ssh-rsa ") or b"\n" in key:
-            raise ValueError("Maintenance Dropbear requires a single RSA public key")
         authorized.write_bytes(key + b"\n")
         authorized.chmod(0o600)
         injected.append({"path": "/private/var/mobile/.ssh/authorized_keys",
@@ -188,15 +214,30 @@ def build(ramdisk_raw: Path, helper: Path, ssh_payload: Path, ssh_public_key: Pa
             if (verify_mount / "usr/local/bin/restored_external").exists():
                 raise ValueError("Restore executable remains in final ramdisk")
             for item in injected:
+                if item["path"] == "/private/var/root/.ssh/authorized_keys":
+                    continue
                 path = verify_mount / item["path"].lstrip("/")
                 if not path.is_file() or digest(path) != item["sha256"]:
                     raise ValueError(f"Final ramdisk file readback mismatch: {path}")
+            for name, mode in (("private/var/root", 0o755),
+                               ("private/var/root/.ssh", 0o700)):
+                path = verify_mount / name
+                if path.stat().st_uid != 0 or path.stat().st_mode & 0o777 != mode:
+                    raise ValueError(f"Root SSH ownership or mode mismatch: {path}")
             if (verify_mount / "usr/local/bin/xrdiag").stat().st_uid != 0:
                 raise ValueError("Maintenance service lost root ownership")
             if (verify_mount / "System/Library/LaunchDaemons/local.xr26.maintenance.plist").stat().st_uid != 0:
                 raise ValueError("Maintenance launch job lost root ownership")
         finally:
             subprocess.run(["hdiutil", "detach", verify_dev], check=True)
+        content_dev, content_mount = _plist_mount(readback, readonly=True, owners_on=False)
+        try:
+            root_key = content_mount / "private/var/root/.ssh/authorized_keys"
+            if (not root_key.is_file() or root_key.read_bytes() != key + b"\n"
+                    or root_key.stat().st_mode & 0o777 != 0o600):
+                raise ValueError("Final root authorized_keys content or mode mismatch")
+        finally:
+            subprocess.run(["hdiutil", "detach", content_dev], check=True)
     result = {"inputs": inputs, "injected": injected, "removed_autostart_jobs": removed_jobs,
               "service_sha256": digest(service),
               "files": {"RestoreRamDisk.dmg": {"bytes": image.stat().st_size,

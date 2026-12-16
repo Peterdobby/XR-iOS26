@@ -222,14 +222,16 @@ def finalize_raw_candidates(config: dict, ticket: Path, img4_tool: Path) -> dict
 
 def _verify_maintenance_usb_service(root: Path, maintenance: Path) -> None:
     source = Path(ramdisk_build.__file__).resolve().parent / "device/xr26_maintenance_init.c"
+    builder_source = Path(ramdisk_build.__file__).resolve()
     built = root / "source-maint-ramdisk/xrdiag"
     report = load(root / "source-maint-ramdisk/ramdisk-build.json")
     if (report.get("inputs", {}).get(str(source.resolve())) != sha256(source)
+            or report.get("inputs", {}).get(str(builder_source)) != sha256(builder_source)
             or not built.is_file() or report.get("service_sha256") != sha256(built)
             or not report.get("removed_autostart_jobs")
             or report.get("files", {}).get("RestoreRamDisk.dmg", {}).get("sha256") != sha256(
                 maintenance / "RestoreRamDisk.dmg")):
-        raise ValueError("Maintenance candidate predates USB/SSH init; rerun make-custom before flash")
+        raise ValueError("Maintenance candidate needs the current USB/SSH build; rerun make-custom before flash")
     raw = (maintenance / "RestoreTrustCache.bin").read_bytes()
     version, _, count = struct.unpack_from("<I16sI", raw)
     if version != 1 or len(raw) != 24 + 22 * count:
