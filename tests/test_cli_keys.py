@@ -2,11 +2,44 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from xr26_inspector import cli
 from xr26_inspector.cli import ssh_public_key_path
+from xr26_inspector.config import save
 
 
 class CliKeyTests(unittest.TestCase):
+    def test_menu_make_custom_selects_local_ticket_and_matching_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = {"workspace": directory, **{role: str(root / f"{role}.ipsw")
+                                                  for role in ("xr", "ipad", "phone")}}
+            for role in ("xr", "ipad", "phone"):
+                (root / f"{role}.ipsw").write_bytes(b"firmware fixture")
+            ticket = root / "current.im4m"
+            ticket.write_bytes(b"ticket fixture")
+            tool = root / "tool"
+            tool.write_bytes(b"tool fixture")
+            private = root / "key"
+            private.write_bytes(b"private key fixture")
+            public = root / "key.pub"
+            public.write_bytes(b"public key fixture")
+            config_file = root / "config.json"
+            save(config_file, config)
+            result = {"runtime_files": 4, "component_files": 4, "assets": 210,
+                      "boot_candidates_ready": True}
+            with patch.object(cli, "CONFIG", config_file), patch.object(
+                    cli, "_which", return_value=str(tool)), patch.object(
+                    cli, "ssh_private_key_path", return_value=private), patch.object(
+                    cli, "ssh_public_key_path", return_value=public), patch.object(
+                    cli.boot, "resolve_boot_script", side_effect=FileNotFoundError), patch.object(
+                    cli.workflow, "make_custom", return_value=result) as built, patch(
+                    "builtins.input", side_effect=["m", "2", str(ticket), "0"]), patch("builtins.print"):
+                self.assertEqual(cli.main([]), 0)
+            self.assertEqual(built.call_args.kwargs["ticket"], ticket.resolve())
+            self.assertEqual(built.call_args.kwargs["ssh_public_key"], public)
+
     def test_derives_public_key_from_private_key(self):
         with tempfile.TemporaryDirectory() as directory:
             private = Path(directory) / "custom_ed25519"

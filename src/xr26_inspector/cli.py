@@ -79,6 +79,16 @@ def ask_yes(prompt: str) -> bool:
     return input(f"{prompt} [y/N] > ").strip().lower() in ("y", "yes")
 
 
+def menu_tool_path(name: str, path: Path) -> Path:
+    if path.is_file():
+        print(f"{name}: {path}")
+        return path
+    selected = ask_path(f"请选择 {name} 可执行文件路径")
+    if not selected.is_file():
+        raise FileNotFoundError(f"{name} 不存在: {selected}")
+    return selected
+
+
 def configure(config_path, source):
     try:
         previous = settings(config_path)
@@ -164,7 +174,8 @@ def ssh_public_key_path(config: dict, private_key: Path | None) -> Path | None:
     if config.get("workspace"):
         candidates.append(Path(config["workspace"]) / "private/control_ssh_rsa.pub")
         if config.get("xr"):
-            candidates.append(firmware_folder(config) / "work/ram-tests/private/control_ssh_rsa.pub")
+            candidates.append(Path(config["xr"]).expanduser().resolve().parent /
+                              "work/ram-tests/private/control_ssh_rsa.pub")
     candidates.extend((Path.home() / ".ssh/id_ed25519.pub", Path.home() / ".ssh/id_rsa.pub"))
     existing = next((path.expanduser().resolve() for path in candidates if path.is_file()), None)
     return existing
@@ -176,7 +187,8 @@ def ssh_private_key_path(config: dict, explicit: Path | None) -> Path:
         candidates.append(explicit.expanduser().resolve())
     candidates.extend((Path.home() / ".ssh/id_ed25519", Path.home() / ".ssh/id_rsa"))
     if config.get("xr"):
-        candidates.append(firmware_folder(config) / "work/ram-tests/private/control_ssh_rsa")
+        candidates.append(Path(config["xr"]).expanduser().resolve().parent /
+                          "work/ram-tests/private/control_ssh_rsa")
     return next((path for path in candidates if path.is_file()), candidates[-1])
 
 
@@ -284,8 +296,11 @@ def main(argv=None):
                 log = setup(Path(cfg["workspace"]) / "xr26-inspector")
                 local_ipsw = args.ipsw_tool or Path(_which("ipsw"))
                 if not local_ipsw.is_file():
-                    local_ipsw = firmware_folder(cfg) / "work/tools/ipsw/ipsw"
+                    local_ipsw = Path(cfg["xr"]).expanduser().resolve().parent / "work/tools/ipsw/ipsw"
                 img4 = args.img4_tool or Path(_which("img4"))
+                if menu:
+                    local_ipsw = menu_tool_path("ipsw", local_ipsw)
+                    img4 = menu_tool_path("img4", img4)
                 if args.ipsw_tool and not local_ipsw.is_file():
                     raise FileNotFoundError(f"make-custom 缺少指定的 ipsw 工具: {local_ipsw}")
                 if args.img4_tool and not img4.is_file():
@@ -294,7 +309,8 @@ def main(argv=None):
                     disk_bundle = args.existing_bundle or boot.resolve_boot_script(cfg).parent
                 except FileNotFoundError:
                     disk_bundle = None
-                maintenance = args.maintenance_bundle or firmware_folder(cfg) / "artifacts/ram-tests/xr26-role-maintenance-v12k"
+                maintenance = args.maintenance_bundle or (Path(cfg["xr"]).expanduser().resolve().parent /
+                    "artifacts/ram-tests/xr26-role-maintenance-v12k")
                 if not maintenance.is_dir():
                     if args.maintenance_bundle:
                         raise FileNotFoundError(maintenance)
@@ -310,19 +326,39 @@ def main(argv=None):
                     raise FileNotFoundError("镜像提取需要本地 ipsw 工具，请使用 --ipsw-tool")
                 selected_ticket = args.ticket
                 selected_maintenance_ticket = args.maintenance_ticket
-                if args.fetch_ticket:
-                    ticket_result = ticket_fetch.fetch(cfg, args.irecovery_tool or Path(_which("irecovery")),
-                        args.tsschecker or Path(_which("tsschecker")),
+                fetch_now = args.fetch_ticket
+                if menu and not fetch_now and not selected_ticket:
+                    mode = input("票据: 1 当前 pwned DFU 获取，2 选择本地 IM4M，3 暂不封装 [3] > ").strip() or "3"
+                    if mode == "1":
+                        fetch_now = True
+                    elif mode == "2":
+                        selected_ticket = ask_path("请选择当前 XR 的 IM4M 票据")
+                        selected_maintenance_ticket = selected_ticket
+                    elif mode != "3":
+                        raise ValueError("请选择票据模式 1、2 或 3")
+                if fetch_now:
+                    irecovery_tool = args.irecovery_tool or Path(_which("irecovery"))
+                    tss_tool = args.tsschecker or Path(_which("tsschecker"))
+                    if menu:
+                        irecovery_tool = menu_tool_path("irecovery", irecovery_tool)
+                        tss_tool = menu_tool_path("tsschecker", tss_tool)
+                    ticket_result = ticket_fetch.fetch(cfg, irecovery_tool, tss_tool,
                         Path(cfg["workspace"]) / "xr26-inspector" / "private-tickets", force=args.force)
                     selected_ticket = selected_maintenance_ticket = Path(ticket_result["ticket"])
+                private_key = ssh_private_key_path(cfg, args.ssh_key)
+                if menu:
+                    private_key = menu_tool_path("SSH 私钥", private_key)
                 result = workflow.make_custom(cfg, log, source_dir=args.runtime_source or runtime_sources(),
                     device_source=args.device_source or role_helper_build.default_sources(),
                     ipsw_tool=local_ipsw, img4_tool=img4 if img4.is_file() else None, disk_bundle=disk_bundle,
                     maintenance_bundle=maintenance, ticket=selected_ticket,
                     maintenance_ticket=selected_maintenance_ticket, image_paths=images, force=args.force,
                     ssh_payload=(Path(__file__).resolve().parents[2] / "vendor/ssh-minimal.tar.gz"),
-                    ssh_public_key=ssh_public_key_path(cfg, args.ssh_key))
-                print(f"本地内容已构建: {result['runtime_files']} 个兼容库、{result['component_files']} 个系统组件、{result['assets']} 个 A12 资产。启动候选 {'已齐全' if result['boot_candidates_ready'] else '尚需本地源包与票据'}。")
+                    ssh_public_key=ssh_public_key_path(cfg, private_key))
+                boot_status = ("已完成票据封装" if result["boot_candidates_ready"] else
+                               "原始启动包已构建，仍需当前设备票据封装" if result.get("source_bootchain") else
+                               "缺少启动包构建输入")
+                print(f"本地内容已构建: {result['runtime_files']} 个兼容库、{result['component_files']} 个系统组件、{result['assets']} 个 A12 资产。启动候选: {boot_status}。")
                 if action == "full":
                     key = ssh_private_key_path(cfg, args.ssh_key)
                     state = workflow.flash(cfg, loader=args.loader or Path(_which("usbliter8ctl")),
@@ -336,7 +372,16 @@ def main(argv=None):
                     raise ValueError("请先运行 make-custom")
                 key = ssh_private_key_path(cfg, args.ssh_key)
                 do_exec = args.execute or (menu and ask_yes("确认要按已生成的候选包执行设备安装？"))
-                if do_exec and args.fetch_ticket and not args.maintenance_ready:
+                loader = args.loader or Path(_which("usbliter8ctl"))
+                irecovery = args.irecovery_tool or Path(_which("irecovery"))
+                if menu and do_exec:
+                    key = menu_tool_path("SSH 私钥", key)
+                    if not args.maintenance_ready:
+                        loader = menu_tool_path("usbliter8ctl", loader)
+                        irecovery = menu_tool_path("irecovery", irecovery)
+                fetch_for_flash = args.fetch_ticket or (menu and do_exec and not args.maintenance_ready
+                    and ask_yes("从当前 pwned DFU 重新获取匹配 nonce 的票据？"))
+                if do_exec and fetch_for_flash and not args.maintenance_ready:
                     root = Path(cfg["workspace"]) / "xr26-inspector"
                     manifest = load(root / "make-custom.json")
                     if manifest.get("boot_candidates_ready") is not True:
@@ -344,10 +389,16 @@ def main(argv=None):
                     sources = manifest.get("source_bundles") or {}
                     source_bundle = Path(sources["maintenance"])
                     img4 = args.img4_tool or Path(_which("img4"))
+                    if menu:
+                        img4 = menu_tool_path("img4", img4)
                     if not img4.is_file():
                         raise FileNotFoundError("重新封装票据需要本地 img4 工具")
-                    fresh = ticket_fetch.fetch(cfg, args.irecovery_tool or Path(_which("irecovery")),
-                        args.tsschecker or Path(_which("tsschecker")), root / "private-tickets")
+                    irecovery_tool = irecovery
+                    tss_tool = args.tsschecker or Path(_which("tsschecker"))
+                    if menu:
+                        irecovery_tool = menu_tool_path("irecovery", irecovery_tool)
+                        tss_tool = menu_tool_path("tsschecker", tss_tool)
+                    fresh = ticket_fetch.fetch(cfg, irecovery_tool, tss_tool, root / "private-tickets")
                     chain = manifest.get("source_bootchain") or {}
                     if chain.get("source_only") or chain.get("disk_raw"):
                         bootchain_build.finalize_source_bundle(Path(chain["maintenance_raw"]),
@@ -356,8 +407,8 @@ def main(argv=None):
                     else:
                         ticketed_candidate.finalize_with_ticket(source_bundle,
                             root / "maintenance-candidate-v12o", Path(fresh["ticket"]), img4, allow_fresh=True)
-                state = workflow.flash(cfg, loader=args.loader or Path(_which("usbliter8ctl")),
-                    irecovery=args.irecovery_tool or Path(_which("irecovery")), ssh_key=key,
+                state = workflow.flash(cfg, loader=loader,
+                    irecovery=irecovery, ssh_key=key,
                     execute=do_exec, maintenance_ready=args.maintenance_ready,
                     serial=Path(args.serial) if args.capture_serial else None)
                 if do_exec:
@@ -366,15 +417,19 @@ def main(argv=None):
                     if boot_now:
                         input("请把 XR 置于 pwned DFU，完成后按回车继续 > ")
                         candidate = Path(cfg["workspace"]) / "xr26-inspector" / "boot-candidate-v59"
-                        if args.fetch_ticket:
+                        if fetch_for_flash:
                             root = Path(cfg["workspace"]) / "xr26-inspector"
                             sources = load(root / "make-custom.json").get("source_bundles") or {}
                             source_bundle = Path(sources["disk"])
                             img4 = args.img4_tool or Path(_which("img4"))
+                            if menu:
+                                img4 = menu_tool_path("img4", img4)
                             if not img4.is_file():
                                 raise FileNotFoundError("重新封装票据需要本地 img4 工具")
-                            fresh = ticket_fetch.fetch(cfg, args.irecovery_tool or Path(_which("irecovery")),
-                                args.tsschecker or Path(_which("tsschecker")), root / "private-tickets")
+                            tss_tool = args.tsschecker or Path(_which("tsschecker"))
+                            if menu:
+                                tss_tool = menu_tool_path("tsschecker", tss_tool)
+                            fresh = ticket_fetch.fetch(cfg, irecovery, tss_tool, root / "private-tickets")
                             chain = load(root / "make-custom.json").get("source_bootchain") or {}
                             if chain.get("disk_raw"):
                                 bootchain_build.finalize_source_bundle(Path(chain["disk_raw"]), candidate,
@@ -383,8 +438,7 @@ def main(argv=None):
                                 ticketed_candidate.finalize_with_ticket(source_bundle,
                                     candidate, Path(fresh["ticket"]), img4, allow_fresh=True)
                         result = boot_transport.boot_disk(candidate,
-                            args.loader or Path(_which("usbliter8ctl")),
-                            args.irecovery_tool or Path(_which("irecovery")), execute=True,
+                            loader, irecovery, execute=True,
                             serial=Path(args.serial) if args.capture_serial else None,
                             log_dir=Path(cfg["workspace"]) / "xr26-inspector/logs/disk")
                         print(f"磁盘镜像上传完成，系统启动结果仍需实机确认: {result['boot_result']}")
