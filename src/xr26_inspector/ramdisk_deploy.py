@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import hashlib
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -14,6 +15,22 @@ DEFAULT_RAMDISK_BOOT = Path("maintenance-candidate-v12o/boot.sh")
 DEFAULT_SSH_KEY = Path("ssh_key")
 DEFAULT_TCCD_DIR = Path("xr26-inspector")
 CTL_PATH = "/tmp/ssh_xr26_tool_%r@%h:%p"
+
+
+def select_usbmux_device(timeout: int = 90) -> str:
+    """Select the sole USB-connected device after the maintenance RAM boot."""
+    tool = shutil.which("idevice_id") or "/opt/local/bin/idevice_id"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = subprocess.run([tool, "-l"], capture_output=True, text=True, timeout=8)
+        if result.returncode == 0:
+            devices = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+            if len(devices) > 1:
+                raise ValueError(f"Multiple USB devices are connected: {devices}")
+            if len(devices) == 1:
+                return devices[0]
+        time.sleep(2)
+    raise TimeoutError("No USB mux device appeared after maintenance boot; check ramdisk UART output")
 
 
 def build_ssh_opts(key: Path, port: int = 2223) -> list[str]:
@@ -190,7 +207,8 @@ def deploy_fixes(
             raise RuntimeError(f"SSH failed ({res.returncode}): {cmd}\n{res.stderr.decode(errors='ignore')}")
         return res.stdout.decode("utf-8", errors="replace")
 
-    iproxy = subprocess.Popen(["iproxy", "-u", "XR26-RAM-DIAG", f"{port}:22"],
+    udid = select_usbmux_device()
+    iproxy = subprocess.Popen(["iproxy", "-u", udid, f"{port}:22"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     master_started = False
     try:

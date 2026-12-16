@@ -15,11 +15,12 @@ For three locally downloaded official IPSWs, use the two main commands:
 
 ```sh
 ./xr26.sh configure --firmware-dir /path/to/official-ipsws
-./xr26.sh make-custom --fetch-ticket --ssh-key ~/.ssh/id_ed25519
+./xr26.sh make-custom --fetch-ticket
 ./xr26.sh flash
 ```
 
 For `--fetch-ticket`, put the target XR in usbliter8 pwned DFU first. `make-custom` can also use `--ticket /path/to/current.im4m`. Without a current ticket it builds raw inputs, then `flash` stops before any device write.
+The maintenance Dropbear build accepts RSA keys. The CLI reuses a compatible local RSA key or generates one in its private application directory; an explicit `--ssh-key` must point to an unencrypted RSA key.
 
 The GitHub checkout includes macOS host executables for `ipsw`, `img4`, and `tsschecker` in [`bin/`](bin/README.md). The CLI detects them automatically. The pinned `ipsw` universal archive is unpacked into the user's cache on first use. Install the usbliter8 remote app separately for `usbliter8ctl`; `irecovery`, `iproxy`, `ldid`, and Xcode are also required for their respective stages.
 
@@ -68,6 +69,8 @@ The command now checks the mounted image SHA-384 against the selected iPad IPSW'
 `./xr26.sh extract-image --image ipad-os` extracts the encrypted OS image from the selected local iPad IPSW, invokes a local `ipsw` binary to decrypt it, and checks the resulting DMG against the BuildManifest SHA-384. `ipad-system`, `phone-os` and the plain-DMG `phone-app` image are also available. The output remains in the local workspace and can be reused. This command does not mount the image.
 
 `make-custom` also runs the source boot builder. It extracts XR iBoot/SEP/ISP inputs, iPad A12 kernel and ramdisk inputs, and iPhone 11 trustcache inputs directly from the selected IPSWs. The donor selector accepts the equivalent iPad A12 boards `j210ap`, `j211ap`, `j217ap` and `j218ap` when their required component digests agree. The builder applies the reviewed A12 compatibility patches, relocates XR display KEXTs from the iPhone 11 kernel, rebuilds XR and maintenance DeviceTrees, injects the repository role helper and generic Dropbear payload, merges TrustCache entries, and verifies every IMG4 payload after repacking. The generated raw bundles are `source-disk-bundle` and `source-maintenance-bundle`; ticketed outputs are `boot-candidate-v59` and `maintenance-candidate-v12o`. These names are compatibility names for the CLI and do not mean that an old V58/V12k package was used.
+
+After a live maintenance upload reached 100% but USB SSH timed out, the source builder was revised to compile and trustcache a USB/SSH initializer, replace the stock restore launch job, and verify root ownership in the final ramdisk. The SSH transport now selects the device ID reported by usbmux. Existing maintenance candidates built before this change are rejected; rerun `M` after updating the repository. The revised ramdisk passed offline readback, while live USB SSH still needs a device retest.
 
 `./xr26.sh prepare-offline --image-path /path/to/verified/ipad-os.dmg` runs IPSW checks, compiles the four runtime libraries, uses a read-only image mount to build the four weak-linked components, and stages A12 data assets. Omit `--image-path` to extract and decrypt the selected iPad IPSW first. A mount created by the command is detached afterward. It does not produce a bootable package or write to a device.
 Supplying `--img4-tool` also builds the separate offline TrustCache candidate when an existing boot bundle is configured. `install --use-built` previews the freshly built eight binaries and staged assets against the selected boot bundle. The source-built candidate includes the new CDHashes before any device write.

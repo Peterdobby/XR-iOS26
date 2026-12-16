@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from .apfs_container import ContainerReader
-from .ramdisk_deploy import build_ssh_opts
+from .ramdisk_deploy import build_ssh_opts, select_usbmux_device
 from .system_plan import NATIVE_VOLUMES, TARGETS
 
 VOLUME_COMMAND = ('for s in /dev/disk1s*; do '
@@ -60,7 +60,8 @@ def inspect(ssh_key: Path, port: int = 2223, timeout: int = 30,
             raw_roles: bool = False) -> dict:
     if not ssh_key.is_file():
         raise FileNotFoundError(ssh_key)
-    proxy = subprocess.Popen(["iproxy", "-u", "XR26-RAM-DIAG", f"{port}:22"],
+    udid = select_usbmux_device(timeout=timeout)
+    proxy = subprocess.Popen(["iproxy", "-u", udid, f"{port}:22"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     options = build_ssh_opts(ssh_key, port)
     try:

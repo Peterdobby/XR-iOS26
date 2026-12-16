@@ -22,10 +22,11 @@ SSH_ENTRIES = (
 SSH_TAR_SHA256 = "4ab7c6aeacd57f694da99aebc665d48c99b72e9309769a51e00caddda6971606"
 
 
-def _plist_mount(image: Path) -> tuple[str, Path]:
-    attached = plistlib.loads(subprocess.check_output([
-        "hdiutil", "attach", "-nobrowse", "-owners", "off", "-plist", str(image)
-    ]))
+def _plist_mount(image: Path, *, readonly: bool = False) -> tuple[str, Path]:
+    command = ["hdiutil", "attach", "-nobrowse", "-owners", "on" if readonly else "off", "-plist"]
+    if readonly:
+        command.append("-readonly")
+    attached = plistlib.loads(subprocess.check_output([*command, str(image)]))
     entities = attached.get("system-entities", [])
     mounts = [Path(row["mount-point"]) for row in entities if row.get("mount-point")]
     mounted_rows = [row for row in entities if row.get("mount-point")]
@@ -58,20 +59,48 @@ def _copy_member(archive: tarfile.TarFile, member_name: str, mount: Path) -> dic
 
 def _plist() -> bytes:
     job = {
-        "Label": "com.xr26.maintenance-ssh",
-        "ProgramArguments": ["/usr/local/bin/dropbear", "-F", "-E", "-p", "22"],
+        "Label": "local.xr26.maintenance",
+        "ProgramArguments": ["/usr/local/bin/xrdiag"],
         "RunAtLoad": True,
-        "KeepAlive": True,
+        "KeepAlive": False,
         "UserName": "root",
+        "StandardOutPath": "/dev/console",
+        "StandardErrorPath": "/dev/console",
         "EnvironmentVariables": {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-                                  "HOME": "/var/root"},
+                                  "HOME": "/var/root", "XRDIAG_TEST_ID": "xr26-maintenance"},
     }
     return plistlib.dumps(job, fmt=plistlib.FMT_XML, sort_keys=True)
 
 
+def _build_service(source: Path, entitlements: Path, output: Path) -> None:
+    ldid = shutil.which("ldid") or "/opt/local/bin/ldid"
+    if not Path(ldid).is_file():
+        raise FileNotFoundError("ldid is required to sign the maintenance service")
+    sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+    temporary = output.with_name(output.name + ".building")
+    try:
+        subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios12.0",
+                        "-isysroot", sdk, "-Os", "-Wall", "-Wextra", "-Werror", "-Wl,-no_uuid",
+                        str(source), "-framework", "CoreFoundation", "-framework", "IOKit",
+                        "-o", str(temporary)], check=True)
+        subprocess.run([ldid, "-S" + str(entitlements), str(temporary)], check=True)
+        signed = plistlib.loads(subprocess.check_output([ldid, "-e", str(temporary)]))
+        if signed != plistlib.loads(entitlements.read_bytes()):
+            raise ValueError("Maintenance service entitlements readback mismatch")
+        arch = subprocess.check_output(["lipo", "-archs", str(temporary)], text=True).split()
+        if arch != ["arm64"]:
+            raise ValueError(f"Maintenance service has the wrong architecture: {arch}")
+        temporary.replace(output)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def build(ramdisk_raw: Path, helper: Path, ssh_payload: Path, ssh_public_key: Path,
           output: Path, ipsw_tool: Path, img4_tool: Path, *, force: bool = False) -> dict:
-    for path in (ramdisk_raw, helper, ssh_payload, ssh_public_key, ipsw_tool, img4_tool):
+    service_source = Path(__file__).resolve().parent / "device/xr26_maintenance_init.c"
+    service_entitlements = Path(__file__).resolve().parent / "device/xr26_maintenance_init.entitlements.plist"
+    for path in (ramdisk_raw, helper, ssh_payload, ssh_public_key, ipsw_tool, img4_tool,
+                 service_source, service_entitlements):
         if not path.is_file():
             raise FileNotFoundError(path)
     if digest(ssh_payload) != SSH_TAR_SHA256:
@@ -79,17 +108,32 @@ def build(ramdisk_raw: Path, helper: Path, ssh_payload: Path, ssh_public_key: Pa
     output.mkdir(parents=True, exist_ok=True)
     report_path = output / "ramdisk-build.json"
     inputs = {str(path.resolve()): digest(path) for path in
-              (ramdisk_raw, helper, ssh_payload, ssh_public_key, ipsw_tool, img4_tool)}
+              (ramdisk_raw, helper, ssh_payload, ssh_public_key, ipsw_tool,
+               service_source, service_entitlements)}
+    service = output / "xrdiag"
     old = load(report_path) if not force else {}
     if (old.get("inputs") == inputs and old.get("offline_verified") is True
+            and service.is_file() and old.get("service_sha256") == digest(service)
             and all((output / name).is_file() and digest(output / name) == record.get("sha256")
                     for name, record in old.get("files", {}).items()) and old.get("files")):
         return {**old, "reused": True}
+    _build_service(service_source, service_entitlements, service)
     image = output / "RestoreRamDisk.dmg"
     shutil.copyfile(ramdisk_raw, image)
     device, mount = _plist_mount(image)
     injected = []
+    removed_jobs = []
     try:
+        jobs = mount / "System/Library/LaunchDaemons"
+        template_job = jobs / "com.apple.restored_external.plist"
+        template_binary = mount / "usr/local/bin/restored_external"
+        if not template_job.is_file() or not template_binary.is_file():
+            raise FileNotFoundError("Official ramdisk restore templates are missing")
+        for job in jobs.glob("*.plist"):
+            if job != template_job:
+                removed_jobs.append({"path": "/" + str(job.relative_to(mount)),
+                                     "sha256": digest(job)})
+                job.unlink()
         with tarfile.open(ssh_payload, "r:gz") as archive:
             names = set(archive.getnames())
             for name in SSH_ENTRIES:
@@ -103,21 +147,26 @@ def build(ramdisk_raw: Path, helper: Path, ssh_payload: Path, ssh_public_key: Pa
         injected.append({"path": "/usr/local/bin/xr26_roleblock", "bytes": role_path.stat().st_size,
                          "sha256": digest(role_path), "mode": "0o755",
                          "cdhashes": [item[0].hex() for item in code_directory_hashes(helper)]})
-        authorized = mount / "private/var/root/.ssh/authorized_keys"
+        authorized = mount / "private/var/mobile/.ssh/authorized_keys"
         authorized.parent.mkdir(parents=True, exist_ok=True)
         key = ssh_public_key.read_bytes().strip()
-        if not key or b"\n" in key:
-            raise ValueError("SSH 公钥格式无效")
+        if not key.startswith(b"ssh-rsa ") or b"\n" in key:
+            raise ValueError("Maintenance Dropbear requires a single RSA public key")
         authorized.write_bytes(key + b"\n")
         authorized.chmod(0o600)
-        injected.append({"path": "/private/var/root/.ssh/authorized_keys",
+        injected.append({"path": "/private/var/mobile/.ssh/authorized_keys",
                          "bytes": authorized.stat().st_size, "sha256": digest(authorized),
                          "mode": "0o600"})
-        launchd = mount / "System/Library/LaunchDaemons/com.xr26.maintenance-ssh.plist"
-        launchd.parent.mkdir(parents=True, exist_ok=True)
-        launchd.write_bytes(_plist())
+        template_binary.write_bytes(service.read_bytes())
+        template_binary.chmod(0o755)
+        service_on_disk = template_binary.rename(mount / "usr/local/bin/xrdiag")
+        injected.append({"path": "/usr/local/bin/xrdiag", "bytes": service_on_disk.stat().st_size,
+                         "sha256": digest(service_on_disk), "mode": "0o755",
+                         "cdhashes": [item[0].hex() for item in code_directory_hashes(service)]})
+        template_job.write_bytes(_plist())
+        launchd = template_job.rename(jobs / "local.xr26.maintenance.plist")
         launchd.chmod(0o644)
-        injected.append({"path": "/System/Library/LaunchDaemons/com.xr26.maintenance-ssh.plist",
+        injected.append({"path": "/System/Library/LaunchDaemons/local.xr26.maintenance.plist",
                          "bytes": launchd.stat().st_size, "sha256": digest(launchd), "mode": "0o644"})
     finally:
         subprocess.run(["hdiutil", "detach", device], check=True)
@@ -131,7 +180,25 @@ def build(ramdisk_raw: Path, helper: Path, ssh_payload: Path, ssh_public_key: Pa
                        stdout=subprocess.DEVNULL)
         if digest(readback) != digest(image):
             raise ValueError("RestoreRamDisk IM4P 回读不符")
-    result = {"inputs": inputs, "injected": injected,
+        verify_dev, verify_mount = _plist_mount(readback, readonly=True)
+        try:
+            jobs = sorted(path.name for path in (verify_mount / "System/Library/LaunchDaemons").glob("*.plist"))
+            if jobs != ["local.xr26.maintenance.plist"]:
+                raise ValueError(f"Unexpected launch jobs in final ramdisk: {jobs}")
+            if (verify_mount / "usr/local/bin/restored_external").exists():
+                raise ValueError("Restore executable remains in final ramdisk")
+            for item in injected:
+                path = verify_mount / item["path"].lstrip("/")
+                if not path.is_file() or digest(path) != item["sha256"]:
+                    raise ValueError(f"Final ramdisk file readback mismatch: {path}")
+            if (verify_mount / "usr/local/bin/xrdiag").stat().st_uid != 0:
+                raise ValueError("Maintenance service lost root ownership")
+            if (verify_mount / "System/Library/LaunchDaemons/local.xr26.maintenance.plist").stat().st_uid != 0:
+                raise ValueError("Maintenance launch job lost root ownership")
+        finally:
+            subprocess.run(["hdiutil", "detach", verify_dev], check=True)
+    result = {"inputs": inputs, "injected": injected, "removed_autostart_jobs": removed_jobs,
+              "service_sha256": digest(service),
               "files": {"RestoreRamDisk.dmg": {"bytes": image.stat().st_size,
                                                  "sha256": digest(image)},
                         "RestoreRamDisk.im4p": {"bytes": im4p.stat().st_size,

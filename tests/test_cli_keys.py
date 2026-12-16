@@ -10,6 +10,19 @@ from xr26_inspector.config import save
 
 
 class CliKeyTests(unittest.TestCase):
+    def test_maintenance_key_rejects_ed25519_and_generates_rsa(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ed25519 = root / "id_ed25519"
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(ed25519)],
+                           check=True, stdout=subprocess.DEVNULL)
+            with self.assertRaisesRegex(ValueError, "requires an unencrypted RSA"):
+                cli.ssh_private_key_path({"workspace": directory}, ed25519)
+            with patch.object(cli, "HOME", root / "app"), patch.object(Path, "home", return_value=root):
+                generated = cli.ssh_private_key_path({"workspace": directory}, None)
+            self.assertEqual(generated, root / "app/private/maintenance_rsa")
+            self.assertTrue(ssh_public_key_path({"workspace": directory}, generated).read_text().startswith("ssh-rsa "))
+
     def test_flash_fetch_tickets_raw_bundles_before_install(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

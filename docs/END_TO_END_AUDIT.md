@@ -8,6 +8,8 @@ The repository now provides a reproducible, source-derived offline build from th
 
 The current CLI run on 15 December 2026 used the three official IPSWs, repository runtime/device sources, the pinned generic SSH payload, and an existing local XR ticket. It produced `source-disk-bundle`, `source-maintenance-bundle`, `boot-candidate-v59`, and `maintenance-candidate-v12o`. The kernel, DeviceTree, iBoot, ramdisk, TrustCache and all IMG4 payloads passed offline readback. No device was connected or written.
 
+On 17 December 2026 a live source-built maintenance attempt fetched a current XR ticket and completed all image uploads. `flash-state.json` recorded only `maintenance_ram_upload` and `device_write_performed: false`; USB SSH timed out before any volume write. The builder previously left the stock `restored_external` job active and did not initialize the USB mux. The revised builder now compiles the existing XR diagnostic USB/SSH source, preserves root ownership when replacing the stock launch templates, removes stock autostart jobs, signs and trustcaches the service, and verifies the final ramdisk by remounting the repacked IM4P. The host now selects the one actually enumerated USB mux device instead of a fixed serial string. The prior build also selected an Ed25519 SSH key while bundled Dropbear advertises RSA/ECDSA; the CLI now selects or generates a matching RSA key. These corrections passed offline checks; the next physical boot must confirm that USB mux and SSH now come up.
+
 The older evidence bullets below preserve the earlier V58/V12k audit trail. They are historical observations and do not describe the current source-only builder dependency.
 
 ## Evidence reviewed

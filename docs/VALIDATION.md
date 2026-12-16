@@ -4,6 +4,7 @@
 |---|---|---|
 | Tethered boot to SpringBoard | ⚠️ V58 unverified | Both V58 `observed-result.json` files record `boot_result: unknown` and `disk_userland: unknown`. Earlier experimental versions have separate userland observations. |
 | Clean 18.7.12 baseline and experimental volumes | ⚠️ Partial evidence | V41–V42 handoff documents the stock baseline and separate XR26 volumes; later experiments changed native Preboot contents and Data volume role. No one-command installation test. |
+| Source-built maintenance USB SSH | ⚠️ Rebuild required | A live attempt uploaded all maintenance images but timed out waiting for USB SSH before device volume writes. The builder now uses a signed USB/SSH initializer, removes stock restore services, selects the enumerated USB mux ID, and supplies an RSA key supported by bundled Dropbear. The revised ramdisk passed offline image, ownership and TrustCache checks; live SSH remains to be tested. |
 | Display / Touch / GPU (Metal `g11p`) | ✅ Verified | A12 `H11`/`g11p` assets from iPad A12 26.0.1 |
 | Wallpaper (`PosterBoard`) | ✅ Verified | `xra1n_poster.dylib` removes `NSURLFileProtectionKey` |
 | Wi-Fi Password Persistence | ✅ Verified | `apfs_is_valid_class` + `l8keychain.dylib` |

@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .ramdisk_deploy import build_ssh_opts
+from .ramdisk_deploy import build_ssh_opts, select_usbmux_device
 from .system_plan import TARGETS
 from .volume_check import IDENTITY_COMMAND, VOLUME_COMMAND, assess, parse_volumes
 
@@ -40,21 +40,25 @@ class USBRemote:
         self.proxy = None
 
     def __enter__(self):
-        self.proxy = subprocess.Popen(["iproxy", "-u", "XR26-RAM-DIAG", f"{self.port}:22"],
+        udid = select_usbmux_device()
+        self.proxy = subprocess.Popen(["iproxy", "-u", udid, f"{self.port}:22"],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        last_error = "no SSH response"
         try:
             for _ in range(30):
                 try:
                     probe = subprocess.run(["ssh", *self.options, "echo XR26_SSH_READY"],
                                            capture_output=True, text=True, timeout=12)
                 except subprocess.TimeoutExpired:
+                    last_error = "SSH connection attempt timed out"
                     continue
                 if probe.returncode == 0 and "XR26_SSH_READY" in probe.stdout:
                     return self
+                last_error = probe.stderr.strip() or f"SSH exit code {probe.returncode}"
                 if self.proxy.poll() is not None:
                     break
                 time.sleep(1)
-            raise TimeoutError("维护环境 USB SSH 未就绪")
+            raise TimeoutError(f"Maintenance USB SSH unavailable for {udid}: {last_error}")
         except BaseException:
             self.__exit__(None, None, None)
             raise

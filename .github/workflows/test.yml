@@ -25,7 +25,9 @@ jobs:
           with zipfile.ZipFile(wheel) as archive:
               names = archive.namelist()
           assert len([name for name in names if name.startswith('xr26_inspector/runtime/')]) == 5
-          assert len([name for name in names if name.startswith('xr26_inspector/device/')]) == 2
+          assert len([name for name in names if name.startswith('xr26_inspector/device/')]) == 4
+          assert 'xr26_inspector/device/xr26_maintenance_init.c' in names
+          assert 'xr26_inspector/device/xr26_maintenance_init.entitlements.plist' in names
           assert len([name for name in names if name.startswith('xr26_inspector/overlays/')]) == 1
           assert 'xr26_inspector/bootchain_build.py' in names
           assert 'xr26_inspector/kernel_build.py' in names

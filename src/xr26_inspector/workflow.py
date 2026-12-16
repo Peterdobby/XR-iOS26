@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import logging
+import struct
 from pathlib import Path
 
 from . import (asset_stage, boot, boot_candidate, boot_overlays, bootchain_build, components_build, device_fixes, device_tree_build,
-               image_extract, image_mount, iboot_build, maintenance_candidate, overlays_build, preboot_prepare, ramdisk_deploy,
+               image_extract, image_mount, iboot_build, maintenance_candidate, overlays_build, preboot_prepare, ramdisk_build, ramdisk_deploy,
                role_apply, role_helper_build, runtime_build, system_deploy,
-               system_plan, ticketed_candidate, trustcache, boot_transport, source_boot,
+               system_plan, ticketed_candidate, trustcache, trustcache_v1, boot_transport, source_boot,
                data_prepare)
 from .config import load, save
 from .firmware_audit import audit
@@ -219,6 +220,26 @@ def finalize_raw_candidates(config: dict, ticket: Path, img4_tool: Path) -> dict
     return report
 
 
+def _verify_maintenance_usb_service(root: Path, maintenance: Path) -> None:
+    source = Path(ramdisk_build.__file__).resolve().parent / "device/xr26_maintenance_init.c"
+    built = root / "source-maint-ramdisk/xrdiag"
+    report = load(root / "source-maint-ramdisk/ramdisk-build.json")
+    if (report.get("inputs", {}).get(str(source.resolve())) != sha256(source)
+            or not built.is_file() or report.get("service_sha256") != sha256(built)
+            or not report.get("removed_autostart_jobs")
+            or report.get("files", {}).get("RestoreRamDisk.dmg", {}).get("sha256") != sha256(
+                maintenance / "RestoreRamDisk.dmg")):
+        raise ValueError("Maintenance candidate predates USB/SSH init; rerun make-custom before flash")
+    raw = (maintenance / "RestoreTrustCache.bin").read_bytes()
+    version, _, count = struct.unpack_from("<I16sI", raw)
+    if version != 1 or len(raw) != 24 + 22 * count:
+        raise ValueError("Maintenance TrustCache v1 is invalid; rerun make-custom")
+    entries = {raw[24 + 22 * index:24 + 22 * (index + 1)] for index in range(count)}
+    for cdhash, kind in trustcache_v1.code_directory_hashes(built):
+        if cdhash + bytes((kind, 0)) not in entries:
+            raise ValueError("Maintenance TrustCache lacks USB/SSH init service; rerun make-custom")
+
+
 def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
           execute: bool = False, maintenance_ready: bool = False,
           serial: Path | None = None) -> dict:
@@ -233,6 +254,8 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         raise ValueError("当前 IPSW 与 make-custom 使用的固件不同")
     maintenance = Path(custom.get("maintenance_candidate") or root / "maintenance-candidate-v12o")
     disk = Path(custom.get("disk_candidate") or root / "boot-candidate-v59")
+    if (custom.get("source_bootchain") or {}).get("source_only"):
+        _verify_maintenance_usb_service(root, maintenance)
     maintenance_proof = boot_transport.validate_maintenance(maintenance)
     boot_transport.validate_disk(disk)
     image_paths = {name: Path(path) for name, path in custom["images"].items()}

@@ -169,7 +169,7 @@ def ssh_public_key_path(config: dict, private_key: Path | None) -> Path | None:
             destination = Path(config["workspace"]) / "xr26-inspector/private/ssh-authorized_key.pub"
             destination.parent.mkdir(parents=True, exist_ok=True)
             try:
-                result = subprocess.run(["ssh-keygen", "-y", "-f", str(private_key.expanduser())],
+                result = subprocess.run(["ssh-keygen", "-y", "-P", "", "-f", str(private_key.expanduser())],
                                         check=True, capture_output=True, text=True, timeout=15)
                 public = result.stdout.strip()
                 if public and "\n" not in public:
@@ -184,20 +184,44 @@ def ssh_public_key_path(config: dict, private_key: Path | None) -> Path | None:
         if config.get("xr"):
             candidates.append(Path(config["xr"]).expanduser().resolve().parent /
                               "work/ram-tests/private/control_ssh_rsa.pub")
-    candidates.extend((Path.home() / ".ssh/id_ed25519.pub", Path.home() / ".ssh/id_rsa.pub"))
+    candidates.extend((Path.home() / ".ssh/id_rsa.pub", Path.home() / ".ssh/id_ed25519.pub"))
     existing = next((path.expanduser().resolve() for path in candidates if path.is_file()), None)
     return existing
 
 
 def ssh_private_key_path(config: dict, explicit: Path | None) -> Path:
-    candidates = []
+    def is_unencrypted_rsa(path: Path) -> bool:
+        if not path.is_file():
+            return False
+        try:
+            result = subprocess.run(["ssh-keygen", "-y", "-P", "", "-f", str(path)],
+                                    capture_output=True, text=True, timeout=15)
+            return result.returncode == 0 and result.stdout.startswith("ssh-rsa ")
+        except (OSError, subprocess.SubprocessError):
+            return False
     if explicit:
-        candidates.append(explicit.expanduser().resolve())
-    candidates.extend((Path.home() / ".ssh/id_ed25519", Path.home() / ".ssh/id_rsa"))
+        selected = explicit.expanduser().resolve()
+        if not is_unencrypted_rsa(selected):
+            raise ValueError("Maintenance Dropbear requires an unencrypted RSA SSH private key")
+        return selected
+    candidates = []
     if config.get("xr"):
         candidates.append(Path(config["xr"]).expanduser().resolve().parent /
                           "work/ram-tests/private/control_ssh_rsa")
-    return next((path for path in candidates if path.is_file()), candidates[-1])
+    candidates.append(Path.home() / ".ssh/id_rsa")
+    for path in candidates:
+        if is_unencrypted_rsa(path):
+            return path
+    private = HOME / "private/maintenance_rsa"
+    private.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    private.parent.chmod(0o700)
+    if not private.exists():
+        subprocess.run(["ssh-keygen", "-q", "-t", "rsa", "-b", "3072", "-N", "",
+                        "-f", str(private)], check=True, timeout=30)
+    private.chmod(0o600)
+    if not is_unencrypted_rsa(private):
+        raise ValueError(f"Generated maintenance SSH key is invalid: {private}")
+    return private
 
 
 def main(argv=None):
