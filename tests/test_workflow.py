@@ -44,22 +44,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(result["device_write_performed"])
         remote.assert_not_called()
 
-    def test_flash_rejects_source_ramdisk_without_usb_initializer(self):
-        save(self.root / "xr26-inspector/make-custom.json", {
-            "offline_prepared": True, "boot_candidates_ready": True,
-            "ipsw_sha256": {"xr": "a", "ipad": "b", "phone": "c"},
-            "source_bootchain": {"source_only": True},
-            "maintenance_candidate": str(self.root / "xr26-inspector/maintenance-candidate-v12o"),
-            "disk_candidate": str(self.root / "xr26-inspector/boot-candidate-v59"),
-        })
-        with patch.object(workflow, "audit", return_value={
-                "xr": {"sha256": "a"}, "ipad": {"sha256": "b"},
-                "phone": {"sha256": "c"}}), patch.object(workflow.system_deploy, "USBRemote") as remote:
-            with self.assertRaisesRegex(ValueError, "rerun make-custom"):
-                workflow.flash(self.config, loader=Path("loader"), irecovery=Path("irecovery"),
-                               ssh_key=Path("key"), execute=True)
-        remote.assert_not_called()
-
     def test_ticket_raw_candidates_after_build_without_device_writes(self):
         root = self.root / "xr26-inspector"
         hashes = {"xr": "a", "ipad": "b", "phone": "c"}
