@@ -404,16 +404,21 @@ def main(argv=None):
                     raise ValueError("Run make-custom first")
                 key = ssh_private_key_path(cfg, args.ssh_key)
                 do_exec = args.execute or (menu and ask_yes("Execute device installation with the built candidates? Answer N for dry-run"))
+                resume_maintenance = args.maintenance_ready
+                if menu and do_exec and not resume_maintenance:
+                    previous_state = load(Path(cfg["workspace"]) / "xr26-inspector/flash-state.json")
+                    if "maintenance_ram_upload" in previous_state.get("completed", []):
+                        resume_maintenance = ask_yes("A maintenance ramdisk upload was already completed. Resume over SSH without uploading it again?")
                 loader = args.loader or Path(_which("usbliter8ctl"))
                 irecovery = args.irecovery_tool or Path(_which("irecovery"))
                 if menu and do_exec:
                     key = menu_tool_path("SSH private key", key)
-                    if not args.maintenance_ready:
+                    if not resume_maintenance:
                         loader = menu_tool_path("usbliter8ctl", loader)
                         irecovery = menu_tool_path("irecovery", irecovery)
-                fetch_for_flash = args.fetch_ticket or (menu and do_exec and not args.maintenance_ready
+                fetch_for_flash = args.fetch_ticket or (menu and do_exec and not resume_maintenance
                     and ask_yes("Fetch a fresh ticket for the current pwned DFU nonce?"))
-                if do_exec and fetch_for_flash and not args.maintenance_ready:
+                if do_exec and fetch_for_flash and not resume_maintenance:
                     root = Path(cfg["workspace"]) / "xr26-inspector"
                     manifest = load(root / "make-custom.json")
                     chain = manifest.get("source_bootchain") or {}
@@ -447,7 +452,7 @@ def main(argv=None):
                             root / "maintenance-candidate-v12o", fresh_ticket, img4, allow_fresh=True)
                 state = workflow.flash(cfg, loader=loader,
                     irecovery=irecovery, ssh_key=key,
-                    execute=do_exec, maintenance_ready=args.maintenance_ready,
+                    execute=do_exec, maintenance_ready=resume_maintenance,
                     serial=Path(args.serial) if args.capture_serial else None)
                 if do_exec:
                     print(f"Device installation stages finished: {state['completed']}. Disk boot requires pwned DFU and a ticket matching the current nonce after restart.")

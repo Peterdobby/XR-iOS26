@@ -105,31 +105,51 @@ class USBRemote:
             raise RuntimeError(f"APFS 原始块读取失败: {address}")
         return response.stdout
 
+    def remote_file_size(self, path: str) -> int:
+        """Read a remote regular-file size using the stock ramdisk /bin/ls."""
+        output = self.run(f"/bin/ls -ln {_quote(path)} 2>/dev/null || true").strip()
+        if not output:
+            return 0
+        fields = output.split()
+        if len(fields) < 5 or not fields[4].isdigit():
+            raise ValueError(f"Cannot parse remote file size: {path}: {output}")
+        return int(fields[4])
+
     def upload_verified(self, source: Path, destination: str, expected_sha384: str) -> None:
         partial = destination + ".partial"
         self.run(f"/bin/mkdir -p {_quote(str(Path(destination).parent))}")
         total = source.stat().st_size
+        offset = self.remote_file_size(partial)
+        if offset > total:
+            self.run(f"/bin/rm -f {_quote(partial)}")
+            offset = 0
+        if offset == total:
+            print(f"Resuming {source.name}: partial upload is already complete ({total / 2**30:.2f} GiB)", flush=True)
+        else:
+            print(f"Uploading {source.name} to {destination} ({total / 2**30:.2f} GiB) from {offset / 2**20:,.1f} MiB")
         started = time.monotonic()
-        print(f"Uploading {source.name} to {destination} ({total / 2**30:.2f} GiB)")
-        process = subprocess.Popen(["ssh", *self.options, f"/bin/cat > {_quote(partial)}"],
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        done = 0
-        try:
-            with source.open("rb") as stream:
-                while chunk := stream.read(8 * 1024**2):
-                    process.stdin.write(chunk)
-                    done += len(chunk)
-                    if done == total or done % (64 * 1024**2) < len(chunk):
-                        _progress(f"Upload {source.name}", done, total, started)
-            process.stdin.close()
-            stderr = process.stderr.read()
-            if process.wait(timeout=3600):
-                raise RuntimeError(f"Image upload failed: {source.name}\n{stderr.decode(errors='replace')}")
-            _progress(f"Upload {source.name}", done, total, started, final=True)
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
+        if offset < total:
+            redirect = ">>" if offset else ">"
+            process = subprocess.Popen(["ssh", *self.options, f"/bin/cat {redirect} {_quote(partial)}"],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            done = offset
+            try:
+                with source.open("rb") as stream:
+                    stream.seek(offset)
+                    while chunk := stream.read(8 * 1024**2):
+                        process.stdin.write(chunk)
+                        done += len(chunk)
+                        if done == total or done % (64 * 1024**2) < len(chunk):
+                            _progress(f"Upload {source.name}", done, total, started)
+                process.stdin.close()
+                stderr = process.stderr.read()
+                if process.wait(timeout=3600):
+                    raise RuntimeError(f"Image upload failed: {source.name}\n{stderr.decode(errors='replace')}")
+                _progress(f"Upload {source.name}", done, total, started, final=True)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
         digest = hashlib.sha384()
         started = time.monotonic()
         done = 0
