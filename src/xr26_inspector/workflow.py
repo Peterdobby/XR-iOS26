@@ -260,7 +260,7 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         raise ValueError("当前 IPSW 与 make-custom 使用的固件不同")
     maintenance = Path(custom.get("maintenance_candidate") or root / "maintenance-candidate-v12o")
     disk = Path(custom.get("disk_candidate") or root / "boot-candidate-v59")
-    if (custom.get("source_bootchain") or {}).get("source_only"):
+    if execute and (custom.get("source_bootchain") or {}).get("source_only"):
         _verify_maintenance_usb_service(root, maintenance)
     maintenance_proof = boot_transport.validate_maintenance(maintenance)
     boot_transport.validate_disk(disk)
