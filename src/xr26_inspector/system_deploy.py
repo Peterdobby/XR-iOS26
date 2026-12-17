@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import selectors
 import shlex
 import subprocess
 import time
@@ -125,12 +127,60 @@ class USBRemote:
             self.proxy = None
 
     def run(self, command: str, data: bytes | None = None, timeout: int = 60) -> str:
+        if data is None and "xr26_fastcopy --sync-tree " in command:
+            return self.run_streamed(command, timeout=timeout)
         process = subprocess.run(["ssh", *self.options, command], input=data,
                                  capture_output=True, timeout=timeout)
         if process.returncode:
             raise RuntimeError(f"维护环境命令失败 ({process.returncode}): {command}\n"
                                + process.stderr.decode(errors="replace"))
         return process.stdout.decode(errors="replace")
+
+    def run_streamed(self, command: str, *, timeout: int = 7200,
+                     heartbeat_interval: float = 15) -> str:
+        """Display copy output immediately and keep showing elapsed time during silence."""
+        process = subprocess.Popen(["ssh", *self.options, command], stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT)
+        selector = selectors.DefaultSelector()
+        selector.register(process.stdout, selectors.EVENT_READ)
+        output = bytearray()
+        pending = bytearray()
+        started = last_message = time.monotonic()
+        try:
+            while selector.get_map():
+                now = time.monotonic()
+                if now - started >= timeout:
+                    raise TimeoutError(f"Maintenance tree copy exceeded {timeout} seconds: {command}")
+                events = selector.select(min(1, heartbeat_interval, timeout - (now - started)))
+                for key, _ in events:
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        continue
+                    output.extend(chunk)
+                    pending.extend(chunk)
+                    while b"\n" in pending:
+                        line, _, rest = pending.partition(b"\n")
+                        pending = bytearray(rest)
+                        print(line.decode(errors="replace").rstrip("\r"), flush=True)
+                        last_message = time.monotonic()
+                now = time.monotonic()
+                if now - last_message >= heartbeat_interval:
+                    print(f"Copy still running: {now - started:.0f}s elapsed; waiting for the next device update", flush=True)
+                    last_message = now
+            if pending:
+                print(pending.decode(errors="replace"), flush=True)
+            remaining = max(0.01, timeout - (time.monotonic() - started))
+            if process.wait(timeout=remaining):
+                raise RuntimeError(f"Maintenance tree copy failed ({process.returncode}): {command}\n"
+                                   + output.decode(errors="replace"))
+            return output.decode(errors="replace")
+        finally:
+            selector.close()
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdout.close()
 
     def run_bytes(self, command: str, timeout: int = 60) -> bytes:
         process = subprocess.run(["ssh", *self.options, command], capture_output=True, timeout=timeout)
