@@ -489,6 +489,24 @@ class InspectorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "内部卷"):
             remote.sync_image("/mnt9/_stage/image.dmg", "/mnt10")
 
+    def test_image_sync_ignores_already_unmounted_hdik_error(self):
+        remote = object.__new__(system_deploy.USBRemote)
+        calls = []
+        def run(command, **_):
+            calls.append(command)
+            if command.startswith("/usr/sbin/hdik -nomount"):
+                return "/dev/disk4s1\n"
+            if command == "/usr/local/bin/xr26_fastcopy --umount /mnt1":
+                return "UMOUNT_OK"
+            if command == "/usr/sbin/hdik -e /dev/disk4":
+                raise RuntimeError("hdik eject failed")
+            if command == "/sbin/mount":
+                return ""
+            return "FASTCOPY_DONE errors=0"
+        remote.run = run
+        self.assertIn("errors=0", remote.sync_image("/mnt9/_stage/image.dmg", "/mnt10"))
+        self.assertIn("/usr/sbin/hdik -e /dev/disk4", calls)
+
     def test_apfs_role_backup_inspection(self):
         block = bytearray(4096)
         block[32:36] = b"APSB"

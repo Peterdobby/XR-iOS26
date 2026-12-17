@@ -176,7 +176,14 @@ class USBRemote:
             try:
                 self.run("/usr/local/bin/xr26_fastcopy --umount /mnt1", timeout=120)
             finally:
-                self.run(f"/usr/sbin/hdik -e {_quote(base)}", timeout=120)
+                try:
+                    self.run(f"/usr/sbin/hdik -e {_quote(base)}", timeout=120)
+                except RuntimeError as error:
+                    mounts = self.run("/sbin/mount")
+                    if " on /mnt1 " not in mounts and source_dev not in mounts:
+                        print(f"Temporary image {base} is already unmounted; continuing after hdik eject warning", flush=True)
+                    else:
+                        raise error
 
 
 def _layout(remote) -> tuple[dict[str, str], dict]:
