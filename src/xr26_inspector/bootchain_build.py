@@ -117,10 +117,12 @@ def _extract_ssh_for_tc(payload: Path, output: Path) -> dict[str, Path]:
     return result
 
 
-def _build_v1(source: Path, helper: Path, service: Path, ssh_payload: Path, output: Path) -> dict:
+def _build_v1(source: Path, helper: Path, service: Path, fastcopy: Path,
+              ssh_payload: Path, output: Path) -> dict:
     with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
         ssh = _extract_ssh_for_tc(ssh_payload, Path(temporary))
-        binaries = {"xr26_roleblock": helper, "xrdiag": service, **ssh}
+        binaries = {"xr26_roleblock": helper, "xrdiag": service,
+                    "xr26_fastcopy": fastcopy, **ssh}
         result = update_v1(source, output, binaries)
     im4p = output.with_suffix(".im4p")
     return {**result, "im4p_path": str(im4p)}
@@ -188,7 +190,9 @@ def build_source_bundles(config: dict, root: Path, ipsw_tool: Path, img4_tool: P
     maint_tc = root / "source-maint-tc/RestoreTrustCache.bin"
     maint_tc.parent.mkdir(parents=True, exist_ok=True)
     maint_meta = _build_v1(stock / "ipad/RestoreTrustCache.raw", helper,
-                           root / "source-maint-ramdisk/xrdiag", ssh_payload, maint_tc)
+                           root / "source-maint-ramdisk/xrdiag",
+                           root / "source-maint-ramdisk/xr26_fastcopy",
+                           ssh_payload, maint_tc)
     pack_im4p(maint_tc, maint_tc.with_suffix(".im4p"), "1", str(ipsw_tool), str(img4_tool))
     disk_dir = root / "source-disk-bundle"
     maint_dir = root / "source-maintenance-bundle"

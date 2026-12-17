@@ -128,9 +128,9 @@ def deploy_fixes(
             missing.append(str(trustcache_bin))
         elif present_bins:
             absent = missing_cdhashes(trustcache_bin, {rel: src for src, rel, _ in present_bins})
-            problems.extend(f"启动包 TrustCache 缺少 CDHash: {rel}" for rel in absent)
+            problems.extend(f"Boot TrustCache lacks CDHash: {rel}" for rel in absent)
     elif not dry_run:
-        problems.append("实际部署必须指定启动包 TrustCache")
+        problems.append("Device deployment requires a boot TrustCache")
 
     stage_files: list[tuple[Path, str, str]] = []
     selected_stages = stage_dirs if stage_dirs is not None else tuple(tccd_dir / name for name in include_h11_stages)
@@ -142,34 +142,34 @@ def deploy_fixes(
         m = json.loads(manifest_p.read_text(encoding="utf8"))
         records = m.get("files")
         if not isinstance(records, list) or not records:
-            problems.append(f"资产清单为空或格式错误: {manifest_p}")
+            problems.append(f"Asset manifest is empty or invalid: {manifest_p}")
             continue
         for record in records:
             if not isinstance(record, list) or len(record) != 3:
-                problems.append(f"资产清单条目格式错误: {manifest_p}")
+                problems.append(f"Invalid asset manifest entry: {manifest_p}")
                 continue
             rel, expected_size, metadata = record
             if not isinstance(rel, str) or not isinstance(expected_size, int) or expected_size < 0 or not isinstance(metadata, str):
-                problems.append(f"资产清单条目无效: {record!r}")
+                problems.append(f"Invalid asset manifest record: {record!r}")
                 continue
             is_hash = len(metadata) == 64 and all(c in "0123456789abcdef" for c in metadata.lower())
             if metadata not in ("0644", "0755") and not is_hash:
-                problems.append(f"资产校验字段无效: {record!r}")
+                problems.append(f"Invalid asset verification field: {record!r}")
                 continue
             mode = "0644" if is_hash else metadata
             path = Path(rel)
             if path.is_absolute() or ".." in path.parts or not path.parts or path.parts[0] == ".":
-                problems.append(f"资产路径越界: {rel}")
+                problems.append(f"Asset path escapes its root: {rel}")
                 continue
             if not re.fullmatch(r"[A-Za-z0-9_./+,-]+", rel):
-                problems.append(f"资产路径含远端命令或 mtree 不支持的字符: {rel}")
+                problems.append(f"Asset path contains unsupported characters: {rel}")
                 continue
             fp = stage_dir / path
             if not fp.is_file():
                 missing.append(str(fp))
                 continue
             if fp.stat().st_size != expected_size:
-                problems.append(f"资产大小不匹配: {fp}")
+                problems.append(f"Asset size mismatch: {fp}")
                 continue
             if is_hash:
                 digest = hashlib.sha256()
@@ -177,7 +177,7 @@ def deploy_fixes(
                     for chunk in iter(lambda: stream.read(8 * 1024**2), b""):
                         digest.update(chunk)
                 if digest.hexdigest().lower() != metadata.lower():
-                    problems.append(f"资产 SHA-256 不匹配: {fp}")
+                    problems.append(f"Asset SHA-256 mismatch: {fp}")
                     continue
             stage_files.append((fp, rel, mode))
 
@@ -197,7 +197,7 @@ def deploy_fixes(
         }
 
     if missing or problems:
-        raise ValueError("部署输入不完整: " + "; ".join(missing + problems))
+        raise ValueError("Deployment inputs incomplete: " + "; ".join(missing + problems))
 
     ssh_opts = build_ssh_opts(ssh_key, port)
 
@@ -228,13 +228,14 @@ def deploy_fixes(
 
         ssh(
             "/bin/mkdir -p /mnt1 /mnt9 /mnt11 2>/dev/null || true; "
-            "(/sbin/mount | /usr/bin/grep -q ' on /mnt1 ' || /sbin/mount_apfs -o ro /dev/disk1s1 /mnt1) && "
-            "(/sbin/mount | /usr/bin/grep -q ' on /mnt9 ' || /sbin/mount_apfs /dev/disk1s9 /mnt9) && "
-            "(/sbin/mount | /usr/bin/grep -q ' on /mnt11 ' || /sbin/mount_apfs /dev/disk1s6 /mnt11)"
+            'M=$(/sbin/mount); '
+            'case "$M" in *" on /mnt1 "*) ;; *) /sbin/mount_apfs -o ro /dev/disk1s1 /mnt1 ;; esac && '
+            'case "$M" in *" on /mnt9 "*) ;; *) /sbin/mount_apfs /dev/disk1s9 /mnt9 ;; esac && '
+            'case "$M" in *" on /mnt11 "*) ;; *) /sbin/mount_apfs /dev/disk1s6 /mnt11 ;; esac'
         )
 
         # Backup cameracaptured once if not backed up
-        ssh("[ -f /mnt9/usr/libexec/cameracaptured.orig ] || /bin/cp /mnt9/usr/libexec/cameracaptured /mnt9/usr/libexec/cameracaptured.orig")
+        ssh("[ -f /mnt9/usr/libexec/cameracaptured.orig ] || /bin/cat /mnt9/usr/libexec/cameracaptured > /mnt9/usr/libexec/cameracaptured.orig")
 
         dirs = sorted({str(Path(rel).parent) for _, rel, _ in all_items})
         ssh("/bin/mkdir -p " + " ".join(f"'/mnt9/{d}'" for d in dirs))
@@ -245,7 +246,7 @@ def deploy_fixes(
             ssh(f"/bin/cat > '/mnt9/{rel}'", stdin_bytes=data)
             mtree_entries.append((rel, len(data), mode))
             if idx % 25 == 0 or idx == len(all_items):
-                print(f"  [{idx}/{len(all_items)}] 已推送 {rel}")
+                print(f"  [{idx}/{len(all_items)}] uploaded {rel}", flush=True)
 
         spec = build_mtree_spec(mtree_entries)
         ssh("/usr/sbin/mtree -U -e -p /mnt9 >/dev/null", stdin_bytes=spec)

@@ -49,7 +49,10 @@ def stage(remote, expected_ecid: int, binaries: dict[str, Path], *, execute: boo
             remote.run(f"if [ ! -e {backup} ] && [ -e {target} ]; then /bin/mv {target} {backup}; fi")
             data = binaries[name].read_bytes()
             remote.run(f"/bin/cat > {target}", data)
-            remote.run(f"/usr/sbin/chown 0:0 {target} && /bin/chmod 0755 {target}")
+            parent = str(Path(target).parent)
+            fname = Path(target).name
+            spec = f". type=dir\n  {fname} type=file uid=0 gid=0 mode=0755 size={len(data)}\n..\n".encode()
+            remote.run(f"/usr/sbin/mtree -U -e -p {parent} >/dev/null", spec)
             if _sha256(remote.run_bytes(f"/bin/cat {target}")) != expected[name]:
                 raise ValueError(f"早期启动组件回读不符: {name}")
         for rel in (WIFI_BASE + "/Firmware/C-4357__s-B1", WIFI_BASE + "/PlatformConfig/iOS"):

@@ -38,11 +38,6 @@ def _initialize_keychain(remote) -> dict:
         remote.run(f"/bin/cat > {master}", expected)
     if remote.run_bytes(f"/bin/cat {master}") != expected:
         raise ValueError("Keychain 主密钥回读不符")
-    remote.run("/usr/sbin/chown 64:0 /mnt10/Keychains /mnt10/Keychains/xra1n-keychain.master "
-               "/mnt10/Keychains/xra1n-keychain-blobs")
-    remote.run("/bin/chmod 0755 /mnt10/Keychains && /bin/chmod 0600 /mnt10/Keychains/xra1n-keychain.master "
-               "&& /bin/chmod 0700 /mnt10/Keychains/xra1n-keychain-blobs")
-    remote.run("/bin/chmod 0644 /mnt9/usr/lib/.xra1n-keychain /mnt10/root/Library/.xra1n-keychain")
     system_spec = (". type=dir\n"
                    "  .xra1n-keychain type=file uid=0 gid=0 mode=0644 size=2\n"
                    "..\n").encode()

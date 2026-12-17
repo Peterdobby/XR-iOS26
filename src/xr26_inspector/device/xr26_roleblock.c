@@ -49,8 +49,16 @@ static int read_exact(int fd, unsigned char *buffer, uint64_t block_number) {
 static int print_identity(void) {
     io_registry_entry_t root = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/");
     if (!root) return 20;
-    CFTypeRef ecid = IORegistryEntryCreateCFProperty(root, CFSTR("unique-chip-id"), kCFAllocatorDefault, 0);
     CFTypeRef target = IORegistryEntryCreateCFProperty(root, CFSTR("target-type"), kCFAllocatorDefault, 0);
+    CFTypeRef ecid = NULL;
+    io_registry_entry_t chosen = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/chosen");
+    if (chosen) {
+        ecid = IORegistryEntryCreateCFProperty(chosen, CFSTR("unique-chip-id"), kCFAllocatorDefault, 0);
+        IOObjectRelease(chosen);
+    }
+    if (!ecid) {
+        ecid = IORegistryEntryCreateCFProperty(root, CFSTR("unique-chip-id"), kCFAllocatorDefault, 0);
+    }
     IOObjectRelease(root);
     if (!ecid || CFGetTypeID(ecid) != CFDataGetTypeID() || CFDataGetLength(ecid) != 8 || !target) {
         if (ecid) CFRelease(ecid);

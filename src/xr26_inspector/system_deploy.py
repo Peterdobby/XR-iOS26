@@ -23,6 +23,14 @@ EXPECTED_DEVICES = {"XR26-System": "/dev/disk1s9", "XR26-SysOS": "/dev/disk1s10"
 ORDER = ("XR26-SysOS", "XR26-AppOS", "XR26-System")
 
 
+def _progress(label: str, done: int, total: int, started: float, *, final: bool = False) -> None:
+    elapsed = max(time.monotonic() - started, 0.001)
+    rate = done / elapsed
+    percent = 100.0 if total == 0 else min(done * 100.0 / total, 100.0)
+    print(f"\r{label}: {percent:6.2f}% {done / 2**20:,.1f}/{total / 2**20:,.1f} MiB "
+          f"{rate / 2**20:,.1f} MiB/s", end="\n" if final else "", flush=True)
+
+
 def _quote(value: str) -> str:
     return shlex.quote(value)
 
@@ -100,20 +108,44 @@ class USBRemote:
     def upload_verified(self, source: Path, destination: str, expected_sha384: str) -> None:
         partial = destination + ".partial"
         self.run(f"/bin/mkdir -p {_quote(str(Path(destination).parent))}")
-        with source.open("rb") as stream:
-            result = subprocess.run(["ssh", *self.options, f"/bin/cat > {_quote(partial)}"],
-                                    stdin=stream, capture_output=True, timeout=3600)
-        if result.returncode:
-            raise RuntimeError(f"镜像推送失败: {source.name}")
+        total = source.stat().st_size
+        started = time.monotonic()
+        print(f"Uploading {source.name} to {destination} ({total / 2**30:.2f} GiB)")
+        process = subprocess.Popen(["ssh", *self.options, f"/bin/cat > {_quote(partial)}"],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        done = 0
+        try:
+            with source.open("rb") as stream:
+                while chunk := stream.read(8 * 1024**2):
+                    process.stdin.write(chunk)
+                    done += len(chunk)
+                    if done == total or done % (64 * 1024**2) < len(chunk):
+                        _progress(f"Upload {source.name}", done, total, started)
+            process.stdin.close()
+            stderr = process.stderr.read()
+            if process.wait(timeout=3600):
+                raise RuntimeError(f"Image upload failed: {source.name}\n{stderr.decode(errors='replace')}")
+            _progress(f"Upload {source.name}", done, total, started, final=True)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
         digest = hashlib.sha384()
+        started = time.monotonic()
+        done = 0
+        print(f"Reading back {destination} ({total / 2**30:.2f} GiB)")
         process = subprocess.Popen(["ssh", *self.options, f"/bin/cat {_quote(partial)}"],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             while chunk := process.stdout.read(8 * 1024**2):
                 digest.update(chunk)
+                done += len(chunk)
+                if done == total or done % (64 * 1024**2) < len(chunk):
+                    _progress(f"Readback {source.name}", done, total, started)
             stderr = process.stderr.read()
             if process.wait(timeout=3600) or digest.hexdigest() != expected_sha384:
-                raise ValueError(f"设备镜像回读不符: {destination} {stderr.decode(errors='replace')}")
+                raise ValueError(f"Device image readback mismatch: {destination} {stderr.decode(errors='replace')}")
+            _progress(f"Readback {source.name}", done, total, started, final=True)
         finally:
             if process.poll() is None:
                 process.kill()
@@ -133,10 +165,12 @@ class USBRemote:
         try:
             self.run(f"/sbin/mount_apfs -o ro {_quote(source_dev)} /mnt1 || "
                      f"/sbin/mount_hfs -o ro {_quote(source_dev)} /mnt1", timeout=120)
+            print(f"Syncing staged image tree {staged} -> {destination}; this can take several minutes", flush=True)
             result = self.run(f"/usr/local/bin/xr26_fastcopy --sync-tree /mnt1 {_quote(destination)}",
                               timeout=7200)
             if not re.search(r"\berrors=0\b", result):
-                raise ValueError(f"复制工具未报告零错误: {destination}")
+                raise ValueError(f"Fastcopy did not report zero errors: {destination}")
+            print(f"Finished syncing {destination}", flush=True)
             return result
         finally:
             try:

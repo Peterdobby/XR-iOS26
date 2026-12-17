@@ -71,6 +71,10 @@ def _verify_bundle_firmware(bundle: Path, firmware_hashes: dict[str, str]) -> No
         raise ValueError(f"启动源包的固件来源与当前所选 IPSW 不符: {bundle}")
 
 
+def _stage_progress(index: int, total: int, message: str) -> None:
+    print(f"[{index}/{total}] {message}", flush=True)
+
+
 def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
                 ipsw_tool: Path, img4_tool: Path | None = None, disk_bundle: Path | None = None,
                 maintenance_bundle: Path | None = None, ticket: Path | None = None,
@@ -282,35 +286,44 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
     if not execute:
         return state
     if not maintenance_ready:
+        _stage_progress(1, len(steps), "Uploading and booting the maintenance ramdisk")
         boot_transport.boot_maintenance(maintenance, loader, irecovery, execute=True,
                                         serial=serial, log_dir=root / "logs/maintenance")
         state["completed"].append("maintenance_ram_upload")
         save(root / "flash-state.json", state)
     with system_deploy.USBRemote(ssh_key) as remote:
+        _stage_progress(2, len(steps), "Checking device identity and populating XR26 volumes")
         role_apply.verify_identity(remote, maintenance_proof["target"]["ECID"])
         system_deploy.populate(plan, remote)
         state["completed"].append("populate_xr26_volumes")
         state["device_write_performed"] = True
         save(root / "flash-state.json", state)
+        _stage_progress(3, len(steps), "Preparing XR26 Data")
         data_prepare.prepare(remote, maintenance_proof["target"]["ECID"], execute=True)
         state["completed"].append("prepare_xr26_data")
         save(root / "flash-state.json", state)
+        _stage_progress(4, len(steps), "Preparing native Preboot")
         preboot_prepare.prepare(remote, maintenance_proof["target"]["ECID"], execute=True)
         state["completed"].append("prepare_preboot")
         save(root / "flash-state.json", state)
+        _stage_progress(5, len(steps), "Staging XR camera and Keychain resources")
         device_fixes.stage(remote, maintenance_proof["target"]["ECID"], execute=True)
         state["completed"].append("stage_xr_resources")
         save(root / "flash-state.json", state)
+        _stage_progress(6, len(steps), "Staging early boot overlays and wireless files")
         boot_overlays.stage(remote, maintenance_proof["target"]["ECID"], overlays, execute=True)
         state["completed"].append("stage_boot_overlays")
         save(root / "flash-state.json", state)
+        _stage_progress(7, len(steps), "Applying APFS Data roles")
         role_apply.apply(remote, root / "live-role-plan", maintenance_proof["target"]["ECID"], execute=True)
         state["completed"].append("apply_data_roles")
         save(root / "flash-state.json", state)
+    _stage_progress(8, len(steps), "Deploying runtime libraries, components, and A12 assets")
     ramdisk_deploy.deploy_fixes(tccd_dir=root, ssh_key=ssh_key, dry_run=False,
         trustcache_bin=disk / "RestoreTrustCache.bin", binary_overrides=binaries,
         stage_dirs=(root / "h11_stage",))
     state["completed"].extend(("deploy_runtime_and_assets", "reboot"))
+    _stage_progress(9, len(steps), "Rebooting the device")
     state["awaiting_pwned_dfu_for_disk_boot"] = True
     save(root / "flash-state.json", state)
     return state

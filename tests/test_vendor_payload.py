@@ -9,6 +9,7 @@ class VendorPayloadTests(unittest.TestCase):
         with tarfile.open(path, "r:gz") as archive:
             files = {item.name for item in archive.getmembers() if item.isfile()}
         self.assertEqual(files, {
+            "bin/sh",
             "usr/local/bin/dropbear",
             "usr/local/bin/dropbearkey",
             "private/etc/dropbear/dropbear_rsa_host_key",

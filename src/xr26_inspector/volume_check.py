@@ -13,7 +13,7 @@ from .system_plan import NATIVE_VOLUMES, TARGETS
 VOLUME_COMMAND = ('for s in /dev/disk1s*; do '
                   'echo "$s:$(/System/Library/Filesystems/apfs.fs/apfs.util -p "$s" 2>/dev/null || true)"; '
                   'done')
-IDENTITY_COMMAND = '/usr/sbin/ioreg -p IODeviceTree -k target-type -l'
+IDENTITY_COMMAND = '/usr/local/bin/xr26_roleblock identity'
 
 
 def parse_volumes(text: str) -> dict[str, str]:

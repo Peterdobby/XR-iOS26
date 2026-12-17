@@ -16,10 +16,11 @@ from .source_boot import digest
 from .trustcache_v1 import code_directory_hashes
 
 SSH_ENTRIES = (
+    "bin/sh",
     "usr/local/bin/dropbear", "usr/local/bin/dropbearkey",
     "private/etc/dropbear/dropbear_rsa_host_key",
 )
-SSH_TAR_SHA256 = "4ab7c6aeacd57f694da99aebc665d48c99b72e9309769a51e00caddda6971606"
+SSH_TAR_SHA256 = "f5a54a76c2ccfbbcb4402464fae70cca508ff8dfa042914878e26e24e8622170"
 
 
 def _plist_mount(image: Path, *, readonly: bool = False,
@@ -74,36 +75,45 @@ def _plist() -> bytes:
     return plistlib.dumps(job, fmt=plistlib.FMT_XML, sort_keys=True)
 
 
-def _build_service(source: Path, entitlements: Path, output: Path) -> None:
+def _build_c_tool(source: Path, entitlements: Path, output: Path,
+                  *, frameworks: tuple[str, ...] = (), opt: str = "-Os") -> None:
     ldid = shutil.which("ldid") or "/opt/local/bin/ldid"
     if not Path(ldid).is_file():
-        raise FileNotFoundError("ldid is required to sign the maintenance service")
+        raise FileNotFoundError("ldid is required to sign the maintenance binary")
     sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
     temporary = output.with_name(output.name + ".building")
     try:
-        subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios12.0",
-                        "-isysroot", sdk, "-Os", "-Wall", "-Wextra", "-Werror", "-Wl,-no_uuid",
-                        str(source), "-framework", "CoreFoundation", "-framework", "IOKit",
-                        "-o", str(temporary)], check=True)
+        cmd = ["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios12.0",
+               "-isysroot", sdk, opt, "-Wall", "-Wextra", "-Werror", "-Wl,-no_uuid",
+               str(source)]
+        for fw in frameworks:
+            cmd.extend(["-framework", fw])
+        cmd.extend(["-o", str(temporary)])
+        subprocess.run(cmd, check=True)
         subprocess.run([ldid, "-S" + str(entitlements), str(temporary)], check=True)
         signed = plistlib.loads(subprocess.check_output([ldid, "-e", str(temporary)]))
         if signed != plistlib.loads(entitlements.read_bytes()):
-            raise ValueError("Maintenance service entitlements readback mismatch")
+            raise ValueError(f"{output.name} entitlements readback mismatch")
         arch = subprocess.check_output(["lipo", "-archs", str(temporary)], text=True).split()
         if arch != ["arm64"]:
-            raise ValueError(f"Maintenance service has the wrong architecture: {arch}")
+            raise ValueError(f"{output.name} has the wrong architecture: {arch}")
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)
 
 
+def _build_service(source: Path, entitlements: Path, output: Path) -> None:
+    _build_c_tool(source, entitlements, output, frameworks=("CoreFoundation", "IOKit"), opt="-Os")
+
+
 def build(ramdisk_raw: Path, helper: Path, ssh_payload: Path, ssh_public_key: Path,
           output: Path, ipsw_tool: Path, img4_tool: Path, *, force: bool = False) -> dict:
     service_source = Path(__file__).resolve().parent / "device/xr26_maintenance_init.c"
+    fastcopy_source = Path(__file__).resolve().parent / "device/xr26_fastcopy.c"
     service_entitlements = Path(__file__).resolve().parent / "device/xr26_maintenance_init.entitlements.plist"
     builder_source = Path(__file__).resolve()
     for path in (ramdisk_raw, helper, ssh_payload, ssh_public_key, ipsw_tool, img4_tool,
-                 service_source, service_entitlements, builder_source):
+                 service_source, fastcopy_source, service_entitlements, builder_source):
         if not path.is_file():
             raise FileNotFoundError(path)
     if digest(ssh_payload) != SSH_TAR_SHA256:
@@ -115,15 +125,18 @@ def build(ramdisk_raw: Path, helper: Path, ssh_payload: Path, ssh_public_key: Pa
     report_path = output / "ramdisk-build.json"
     inputs = {str(path.resolve()): digest(path) for path in
               (ramdisk_raw, helper, ssh_payload, ssh_public_key, ipsw_tool,
-               service_source, service_entitlements, builder_source)}
+               service_source, fastcopy_source, service_entitlements, builder_source)}
     service = output / "xrdiag"
+    fastcopy = output / "xr26_fastcopy"
     old = load(report_path) if not force else {}
     if (old.get("inputs") == inputs and old.get("offline_verified") is True
             and service.is_file() and old.get("service_sha256") == digest(service)
+            and fastcopy.is_file() and old.get("fastcopy_sha256") == digest(fastcopy)
             and all((output / name).is_file() and digest(output / name) == record.get("sha256")
                     for name, record in old.get("files", {}).items()) and old.get("files")):
         return {**old, "reused": True}
     _build_service(service_source, service_entitlements, service)
+    _build_c_tool(fastcopy_source, service_entitlements, fastcopy, opt="-O2")
     image = output / "RestoreRamDisk.dmg"
     shutil.copyfile(ramdisk_raw, image)
     device, mount = _plist_mount(image)
@@ -176,6 +189,12 @@ def build(ramdisk_raw: Path, helper: Path, ssh_payload: Path, ssh_public_key: Pa
         injected.append({"path": "/usr/local/bin/xr26_roleblock", "bytes": role_path.stat().st_size,
                          "sha256": digest(role_path), "mode": "0o755",
                          "cdhashes": [item[0].hex() for item in code_directory_hashes(helper)]})
+        fastcopy_path = mount / "usr/local/bin/xr26_fastcopy"
+        shutil.copyfile(fastcopy, fastcopy_path)
+        fastcopy_path.chmod(0o755)
+        injected.append({"path": "/usr/local/bin/xr26_fastcopy", "bytes": fastcopy_path.stat().st_size,
+                         "sha256": digest(fastcopy_path), "mode": "0o755",
+                         "cdhashes": [item[0].hex() for item in code_directory_hashes(fastcopy)]})
         authorized = mount / "private/var/mobile/.ssh/authorized_keys"
         authorized.parent.mkdir(parents=True, exist_ok=True)
         authorized.write_bytes(key + b"\n")
@@ -239,7 +258,7 @@ def build(ramdisk_raw: Path, helper: Path, ssh_payload: Path, ssh_public_key: Pa
         finally:
             subprocess.run(["hdiutil", "detach", content_dev], check=True)
     result = {"inputs": inputs, "injected": injected, "removed_autostart_jobs": removed_jobs,
-              "service_sha256": digest(service),
+              "service_sha256": digest(service), "fastcopy_sha256": digest(fastcopy),
               "files": {"RestoreRamDisk.dmg": {"bytes": image.stat().st_size,
                                                  "sha256": digest(image)},
                         "RestoreRamDisk.im4p": {"bytes": im4p.stat().st_size,
