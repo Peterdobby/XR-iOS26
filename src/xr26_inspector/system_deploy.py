@@ -41,12 +41,13 @@ def _marker_content(volume: str, digest: str, state: str) -> bytes:
 
 
 class USBRemote:
-    def __init__(self, key: Path, port: int = 2223):
+    def __init__(self, key: Path, port: int = 2223, *, verify_transfers: bool = True):
         if not key.is_file():
             raise FileNotFoundError(key)
         self.port = port
         self.options = build_ssh_opts(key, port)
         self.proxy = None
+        self.verify_transfers = verify_transfers
 
     def __enter__(self):
         udid = select_usbmux_device()
@@ -147,25 +148,46 @@ class USBRemote:
             raise ValueError(f"Cannot determine whether a saved image exists: {path}")
         return output == "YES"
 
+    def _remote_image_size(self, path: str) -> int:
+        """Only read directory metadata using mtree from the stock ramdisk."""
+        parent = str(Path(path).parent)
+        name = Path(path).name
+        tree = self.run(f"/usr/sbin/mtree -c -k type,size -p {_quote(parent)}")
+        tree = re.sub(r"\\\s*\n\s*", " ", tree)
+        match = re.search(r"^\s*(?:\./)?" + re.escape(name) + r"\s+([^\n]+)", tree, re.M)
+        size = re.search(r"\bsize=(\d+)\b", match.group(1)) if match else None
+        if not size:
+            raise ValueError(f"Cannot read saved image size from mtree: {path}")
+        return int(size.group(1))
+
     def upload_verified(self, source: Path, destination: str, expected_sha384: str) -> None:
         partial = destination + ".partial"
         self.run(f"/bin/mkdir -p {_quote(str(Path(destination).parent))}")
         total = source.stat().st_size
         if total <= 0:
             raise ValueError(f"Source image is empty: {source}")
+        strict = getattr(self, "verify_transfers", True)
         if self._image_exists(destination):
-            print(f"Found staged image {destination}; checking it for reuse", flush=True)
-            size, digest = self._read_image_hash(destination, total)
-            if size != total or digest != expected_sha384:
+            if strict:
+                print(f"Found staged image {destination}; checking it for reuse", flush=True)
+                size, digest = self._read_image_hash(destination, total)
+            else:
+                size, digest = self._remote_image_size(destination), None
+            if size != total or (strict and digest != expected_sha384):
                 raise ValueError(f"Staged image does not match the selected IPSW: {destination}; saved bytes preserved")
-            print(f"Reusing verified {source.name}; no upload required", flush=True)
+            print(f"Reusing staged {source.name}; no upload required", flush=True)
             return
         offset = 0
         if self._image_exists(partial):
-            print(f"Checking saved partial upload {partial}", flush=True)
-            offset, prefix_hash = self._read_image_hash(partial, total, local_prefix=source)
+            if strict:
+                print(f"Checking saved partial upload {partial}", flush=True)
+                offset, prefix_hash = self._read_image_hash(partial, total, local_prefix=source)
+            else:
+                offset, prefix_hash = self._remote_image_size(partial), None
+            if offset > total:
+                raise ValueError(f"Saved partial image is larger than source: {partial}")
             if offset == total:
-                if prefix_hash != expected_sha384:
+                if strict and prefix_hash != expected_sha384:
                     raise ValueError(f"Complete partial image SHA-384 mismatch: {partial}")
                 self.run(f"/bin/mv {_quote(partial)} {_quote(destination)}")
                 print(f"Reusing complete partial upload {source.name}; no upload required", flush=True)
@@ -197,9 +219,12 @@ class USBRemote:
                 process.stdin.close()
                 process.stdout.close()
                 process.stderr.close()
-        print(f"Reading back {destination} ({total / 2**30:.2f} GiB)")
-        size, digest = self._read_image_hash(partial, total)
-        if size != total or digest != expected_sha384:
+        if strict:
+            print(f"Reading back {destination} ({total / 2**30:.2f} GiB)")
+            size, digest = self._read_image_hash(partial, total)
+        else:
+            size, digest = self._remote_image_size(partial), None
+        if size != total or (strict and digest != expected_sha384):
             raise ValueError(f"Device image readback mismatch: {destination}; partial file preserved")
         self.run(f"/bin/mv {_quote(partial)} {_quote(destination)}")
 

@@ -42,7 +42,7 @@ def _digest(path: Path) -> str:
     return sha.hexdigest()
 
 
-def _validate(candidate: Path, sequence: tuple[tuple[str, str], ...]) -> dict:
+def _validate(candidate: Path, sequence: tuple[tuple[str, str], ...], *, hash_payloads: bool = True) -> dict:
     draft = load(candidate / "candidate.json")
     signed = load(candidate / "ticketed/packaging.json")
     if draft.get("boot_package_created") is not False or draft.get("offline_payload_verified") is not True:
@@ -62,7 +62,7 @@ def _validate(candidate: Path, sequence: tuple[tuple[str, str], ...]) -> dict:
         raise ValueError("不支持的维护引导配置")
     for name, record in draft.get("files", {}).items():
         path = candidate / name
-        if not path.is_file() or path.stat().st_size != record.get("bytes") or _digest(path) != record.get("sha256"):
+        if not path.is_file() or path.stat().st_size != record.get("bytes") or (hash_payloads and _digest(path) != record.get("sha256")):
             raise ValueError(f"维护候选载荷损坏: {name}")
     if "iBSS.raw" not in draft.get("files", {}):
         raise ValueError("维护候选缺少原始 iBSS")
@@ -71,20 +71,21 @@ def _validate(candidate: Path, sequence: tuple[tuple[str, str], ...]) -> dict:
         raise ValueError("维护候选票据容器列表不符合预期")
     for name, record in signed["files"].items():
         path = candidate / "ticketed" / name
-        if not path.is_file() or path.stat().st_size != record.get("bytes") or _digest(path) != record.get("sha256"):
+        if not path.is_file() or path.stat().st_size != record.get("bytes") or (hash_payloads and _digest(path) != record.get("sha256")):
             raise ValueError(f"维护候选票据容器损坏: {name}")
     return {"candidate": str(candidate.resolve()), "target": target,
             "apnonce_sha256": nonce_hash, "ticket_sha256": signed["ticket_sha256"],
             "sequence": [name for name, _ in sequence],
+            "payload_hashes_checked": hash_payloads,
             "offline_verified": True, "device_tested": False, "boot_result": "unknown"}
 
 
-def validate_maintenance(candidate: Path) -> dict:
-    return _validate(candidate, MAINTENANCE_SEQUENCE)
+def validate_maintenance(candidate: Path, *, hash_payloads: bool = True) -> dict:
+    return _validate(candidate, MAINTENANCE_SEQUENCE, hash_payloads=hash_payloads)
 
 
-def validate_disk(candidate: Path) -> dict:
-    return _validate(candidate, DISK_SEQUENCE)
+def validate_disk(candidate: Path, *, hash_payloads: bool = True) -> dict:
+    return _validate(candidate, DISK_SEQUENCE, hash_payloads=hash_payloads)
 
 
 def parse_query(output: str) -> dict:
@@ -161,7 +162,7 @@ def _record_serial(serial: Path | None, log_dir: Path | None):
 def _boot(candidate: Path, loader: Path, irecovery: Path, sequence: tuple[tuple[str, str], ...],
           *, execute: bool = False, serial: Path | None = None,
           log_dir: Path | None = None, observe_seconds: int = 90) -> dict:
-    proof = _validate(candidate, sequence)
+    proof = _validate(candidate, sequence, hash_payloads=not execute)
     if not execute:
         return {**proof, "dry_run": True}
     for path in (loader, irecovery):

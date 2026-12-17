@@ -225,23 +225,24 @@ def finalize_raw_candidates(config: dict, ticket: Path, img4_tool: Path) -> dict
 
 def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
           execute: bool = False, maintenance_ready: bool = False,
-          serial: Path | None = None) -> dict:
+          serial: Path | None = None, verify_transfers: bool = False) -> dict:
     root = Path(config["workspace"]) / "xr26-inspector"
     custom = load(root / "make-custom.json")
     if custom.get("offline_prepared") is not True:
         raise ValueError("请先运行 make-custom 并完成离线构建")
     if custom.get("boot_candidates_ready") is not True:
         raise ValueError("启动候选尚未构建；flash 需要本地磁盘与维护源包及设备票据")
-    current = audit(config, logging.getLogger("xr26.flash"), full=True)
+    current = audit(config, logging.getLogger("xr26.flash"), full=True, prepared=True)
     if custom.get("ipsw_sha256") != {key: item["sha256"] for key, item in current.items()}:
         raise ValueError("当前 IPSW 与 make-custom 使用的固件不同")
     maintenance = Path(custom.get("maintenance_candidate") or root / "maintenance-candidate-v12o")
     disk = Path(custom.get("disk_candidate") or root / "boot-candidate-v59")
-    maintenance_proof = boot_transport.validate_maintenance(maintenance)
-    boot_transport.validate_disk(disk)
+    maintenance_proof = boot_transport.validate_maintenance(maintenance, hash_payloads=False)
+    boot_transport.validate_disk(disk, hash_payloads=False)
     image_paths = {name: Path(path) for name, path in custom["images"].items()}
     plan = system_plan.plan_images(config, {kind: image_paths[kind] for kind in system_plan.TARGETS},
-                                   root / "system-plan.json")
+                                   root / "system-plan.json", reuse_prepared=True,
+                                   prepared=custom.get("system_plan"))
     binaries = built_inputs(root)
     overlays = overlay_inputs(root)
     missing_overlay_hashes = trustcache.missing_cdhashes(disk / "RestoreTrustCache.bin", overlays)
@@ -249,13 +250,14 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         raise ValueError(f"启动 TrustCache 缺少早期启动产物: {missing_overlay_hashes}")
     preview = ramdisk_deploy.deploy_fixes(tccd_dir=root, ssh_key=ssh_key, dry_run=True,
         trustcache_bin=disk / "RestoreTrustCache.bin", binary_overrides=binaries,
-        stage_dirs=(root / "h11_stage",))
+        stage_dirs=(root / "h11_stage",), verify_asset_hashes=False)
     if not preview["complete"]:
         raise ValueError("兼容产物部署清单不完整: " + "; ".join(preview["missing"] + preview["problems"]))
     steps = ["maintenance_ram_upload", "populate_xr26_volumes", "prepare_xr26_data",
              "prepare_preboot", "stage_xr_resources", "stage_boot_overlays", "apply_data_roles",
              "deploy_runtime_and_assets", "reboot"]
     state = {"steps": steps, "planned_files": preview["total_files"],
+             "transfer_verification": "sha384" if verify_transfers else "size",
              "maintenance_target_ecid": f"{maintenance_proof['target']['ECID']:016X}",
              "maintenance_candidate_sha256": (sha256(maintenance / "ticketed/packaging.json")
                                                if (maintenance / "ticketed/packaging.json").is_file() else None),
@@ -268,7 +270,7 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
                                         serial=serial, log_dir=root / "logs/maintenance")
         state["completed"].append("maintenance_ram_upload")
         save(root / "flash-state.json", state)
-    with system_deploy.USBRemote(ssh_key) as remote:
+    with system_deploy.USBRemote(ssh_key, verify_transfers=verify_transfers) as remote:
         _stage_progress(2, len(steps), "Checking device identity and populating XR26 volumes")
         role_apply.verify_identity(remote, maintenance_proof["target"]["ECID"])
         if maintenance_ready:
@@ -302,7 +304,7 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
     _stage_progress(8, len(steps), "Deploying runtime libraries, components, and A12 assets")
     ramdisk_deploy.deploy_fixes(tccd_dir=root, ssh_key=ssh_key, dry_run=False,
         trustcache_bin=disk / "RestoreTrustCache.bin", binary_overrides=binaries,
-        stage_dirs=(root / "h11_stage",))
+        stage_dirs=(root / "h11_stage",), verify_asset_hashes=False)
     state["completed"].extend(("deploy_runtime_and_assets", "reboot"))
     _stage_progress(9, len(steps), "Rebooting the device")
     state["awaiting_pwned_dfu_for_disk_boot"] = True

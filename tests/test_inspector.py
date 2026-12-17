@@ -403,9 +403,21 @@ class InspectorTests(unittest.TestCase):
         result = system_plan.plan_images(config, images, report)
         self.assertEqual(set(result["target_volumes"]), {"XR26-System", "XR26-SysOS", "XR26-AppOS"})
         self.assertFalse(result["device_layout_verified"])
+        with patch.object(Path, "open", side_effect=AssertionError("Should not read image bytes")):
+            reused = system_plan.plan_images(config, images, report, reuse_prepared=True, prepared=result)
+        self.assertEqual(reused, result)
         images["phone-app"].write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Saved image plan"):
+            system_plan.plan_images(config, images, report, reuse_prepared=True, prepared=result)
         with self.assertRaisesRegex(ValueError, "清单不符"):
             system_plan.plan_images(config, images, report)
+
+    def test_prepared_firmware_reuses_report_without_opening_ipsws(self):
+        fw.audit(self.config, self.log, full=True)
+        with patch.object(fw, "inventory", side_effect=AssertionError("Should not reopen IPSW")), patch.object(
+                fw, "digest", side_effect=AssertionError("Should not hash IPSW")):
+            report = fw.audit(self.config, self.log, full=True, prepared=True)
+        self.assertEqual(set(report), set(TARGETS))
 
     def test_read_only_volume_layout_parser(self):
         names = ["System", "Data", "xART", "Baseband Data", "Hardware", "Preboot", "Update", "User"]
@@ -628,6 +640,9 @@ class InspectorTests(unittest.TestCase):
         result = boot_transport.boot_maintenance(candidate, self.root / "missing-loader",
                                                  self.root / "missing-irecovery")
         self.assertTrue(result["dry_run"])
+        with patch.object(boot_transport, "_digest", side_effect=AssertionError("No repeated hash scan")):
+            proof = boot_transport.validate_maintenance(candidate, hash_payloads=False)
+        self.assertFalse(proof["payload_hashes_checked"])
         loader = self.root / "loader"
         irecovery = self.root / "irecovery"
         loader.write_bytes(b"tool")

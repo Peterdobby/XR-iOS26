@@ -267,6 +267,7 @@ def main(argv=None):
     parser.add_argument("--force", action="store_true", help="Ignore cached verification results")
     parser.add_argument("--execute", action="store_true", help="Perform device writes or boot; default is dry-run")
     parser.add_argument("--maintenance-ready", action="store_true", help="Resume over SSH in an already booted maintenance environment")
+    parser.add_argument("--verify-transfers", action="store_true", help="Opt in to full image readback hashes during transfer and resume")
     parser.add_argument("--boot-after-install", action="store_true", help="Prompt for pwned DFU and attempt disk boot after installation")
     parser.add_argument("--serial", type=str, default="/dev/cu.usbserial-A507BMX4", help="Optional DCSD serial device")
     parser.add_argument("--capture-serial", action="store_true", help="Record optional DCSD serial output")
@@ -397,6 +398,7 @@ def main(argv=None):
                     state = workflow.flash(cfg, loader=args.loader or Path(_which("usbliter8ctl")),
                         irecovery=args.irecovery_tool or Path(_which("irecovery")), ssh_key=key,
                         execute=args.execute, maintenance_ready=args.maintenance_ready,
+                        verify_transfers=args.verify_transfers,
                         serial=Path(args.serial) if args.capture_serial else None)
                     print(f"Full workflow {'device installation stages finished' if args.execute else 'dry-run passed'}: {state['planned_files']} planned files. Device boot still needs validation.")
             elif action in ("flash", "resume"):
@@ -458,6 +460,7 @@ def main(argv=None):
                 state = workflow.flash(cfg, loader=loader,
                     irecovery=irecovery, ssh_key=key,
                     execute=do_exec, maintenance_ready=resume_maintenance,
+                    verify_transfers=args.verify_transfers,
                     serial=Path(args.serial) if args.capture_serial else None)
                 if do_exec:
                     print(f"Device installation stages finished: {state['completed']}. Disk boot requires pwned DFU and a ticket matching the current nonce after restart.")

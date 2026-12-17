@@ -6,7 +6,7 @@ import plistlib
 import zipfile
 from pathlib import Path
 
-from .config import save
+from .config import load, save
 from .image_extract import IMAGE_TYPES
 
 TARGETS = {
@@ -17,7 +17,20 @@ TARGETS = {
 NATIVE_VOLUMES = ("System", "Data", "xART", "Baseband Data", "Hardware", "Preboot", "Update", "User")
 
 
-def plan_images(config: dict, images: dict[str, Path], report_path: Path) -> dict:
+def plan_images(config: dict, images: dict[str, Path], report_path: Path, *,
+                reuse_prepared: bool = False, prepared: dict | None = None) -> dict:
+    if reuse_prepared:
+        result = prepared or load(report_path)
+        for kind, volume in TARGETS.items():
+            record = result.get("target_volumes", {}).get(volume, {})
+            image = images[kind].resolve(strict=True)
+            role = IMAGE_TYPES[kind][0]
+            if (record.get("image") != str(image) or record.get("bytes") != image.stat().st_size
+                    or record.get("source_ipsw") != str(Path(config[role]).resolve())
+                    or record.get("manifest_sha384_verified") is not True):
+                raise ValueError(f"Saved image plan does not match {image}; prepare the changed image first")
+        print("Using prepared system images; skipping repeated local image hashing", flush=True)
+        return result
     result = {"target_volumes": {}, "native_volumes_expected": list(NATIVE_VOLUMES),
               "device_layout_verified": False, "device_write_performed": False}
     for kind, volume in TARGETS.items():

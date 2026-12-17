@@ -82,3 +82,27 @@ class TransferResumeTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), self.data)
         self.assertEqual(len(self.writes()), 1)
         self.assertNotIn(">>", self.writes()[0])
+
+    def test_fast_resume_reuses_complete_image_without_reading_bytes(self):
+        self.remote.verify_transfers = False
+        self.target.write_bytes(self.data)
+        with patch.object(self.remote, "_read_image_hash", side_effect=AssertionError("No full readback")):
+            self.transfer()
+        self.assertEqual(self.writes(), [])
+        self.assertFalse(any(cmd.startswith("/bin/cat ") for cmd in self.commands))
+
+    def test_fast_resume_counts_partial_using_mtree_and_appends_without_readback(self):
+        self.remote.verify_transfers = False
+        self.partial.write_bytes(self.data[:4097])
+        with patch.object(self.remote, "_read_image_hash", side_effect=AssertionError("No full readback")):
+            self.transfer()
+        self.assertEqual(self.target.read_bytes(), self.data)
+        self.assertEqual(len(self.writes()), 1)
+        self.assertIn(">>", self.writes()[0])
+
+    def test_fast_transfer_still_rejects_wrong_size(self):
+        self.remote.verify_transfers = False
+        self.target.write_bytes(b"short")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.transfer()
+        self.assertEqual(self.writes(), [])

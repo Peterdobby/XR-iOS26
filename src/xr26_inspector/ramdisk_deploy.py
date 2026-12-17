@@ -103,6 +103,7 @@ def deploy_fixes(
     trustcache_bin: Path | None = None,
     binary_overrides: dict[str, Path] | None = None,
     stage_dirs: tuple[Path, ...] | None = None,
+    verify_asset_hashes: bool = True,
 ) -> dict:
     """Push patched daemons, runtime dylibs, and staged A12 H11/g11p assets onto disk1s9 via v12k SSH."""
     binaries: list[tuple[Path, str, str]] = [
@@ -171,7 +172,7 @@ def deploy_fixes(
             if fp.stat().st_size != expected_size:
                 problems.append(f"Asset size mismatch: {fp}")
                 continue
-            if is_hash:
+            if is_hash and verify_asset_hashes:
                 digest = hashlib.sha256()
                 with fp.open("rb") as stream:
                     for chunk in iter(lambda: stream.read(8 * 1024**2), b""):

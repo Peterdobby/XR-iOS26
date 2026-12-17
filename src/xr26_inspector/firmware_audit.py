@@ -54,10 +54,19 @@ def digest(path: Path) -> str:
     return sha.hexdigest()
 
 
-def audit(config: dict, log, *, full=False, force=False):
+def audit(config: dict, log, *, full=False, force=False, prepared=False):
     root = Path(config["workspace"]) / "xr26-inspector"
     state = root / "checkpoint.json"
     cache = {} if force else load(state)
+    if prepared:
+        report = load(root / "verified.json")
+        for key in TARGETS:
+            stamp = fingerprint(Path(config[key]))
+            old = report.get(key, {})
+            if (old.get("fingerprint", [])[:4] != stamp[:4]
+                    or old.get("crc_ok") is not True or not old.get("sha256")):
+                raise ValueError(f"Saved firmware record does not match {key}; prepare the changed IPSW first")
+        return report
     report = {}
     for key in TARGETS:
         path = Path(config[key])
