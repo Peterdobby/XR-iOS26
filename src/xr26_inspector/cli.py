@@ -403,7 +403,7 @@ def main(argv=None):
                 if not cfg:
                     raise ValueError("Run make-custom first")
                 key = ssh_private_key_path(cfg, args.ssh_key)
-                do_exec = args.execute or (menu and ask_yes("Execute device installation with the built candidates? Answer N for dry-run"))
+                do_exec = args.execute or (menu and ask_yes("Execute device installation with the built candidates now?"))
                 resume_maintenance = args.maintenance_ready
                 if menu and do_exec and not resume_maintenance:
                     previous_state = load(Path(cfg["workspace"]) / "xr26-inspector/flash-state.json")
@@ -441,7 +441,9 @@ def main(argv=None):
                     if menu:
                         irecovery_tool = menu_tool_path("irecovery", irecovery_tool)
                         tss_tool = menu_tool_path("tsschecker", tss_tool)
+                    print("Requesting a fresh device ticket from Apple TSS for the current DFU nonce...", flush=True)
                     fresh = ticket_fetch.fetch(cfg, irecovery_tool, tss_tool, root / "private-tickets")
+                    print(f"Fresh ticket received: {fresh['ticket']}", flush=True)
                     fresh_ticket = Path(fresh["ticket"])
                     if chain.get("disk_raw") and chain.get("maintenance_raw"):
                         if manifest.get("boot_candidates_ready") is not True:
@@ -478,7 +480,9 @@ def main(argv=None):
                             tss_tool = args.tsschecker or Path(_which("tsschecker"))
                             if menu:
                                 tss_tool = menu_tool_path("tsschecker", tss_tool)
+                            print("Requesting the disk-boot ticket for the re-entered DFU nonce...", flush=True)
                             fresh = ticket_fetch.fetch(cfg, irecovery, tss_tool, root / "private-tickets")
+                            print(f"Disk-boot ticket received: {fresh['ticket']}", flush=True)
                             chain = load(root / "make-custom.json").get("source_bootchain") or {}
                             if chain.get("disk_raw"):
                                 bootchain_build.finalize_source_bundle(Path(chain["disk_raw"]), candidate,
