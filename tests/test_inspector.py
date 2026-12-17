@@ -90,7 +90,7 @@ class InspectorTests(unittest.TestCase):
         self.assertTrue(res["dry_run"])
         self.assertEqual(res["total_files"], 0)
         self.assertFalse(res["complete"])
-        with self.assertRaisesRegex(ValueError, "部署输入不完整"):
+        with self.assertRaisesRegex(ValueError, "Deployment inputs incomplete"):
             cli.ramdisk_deploy.deploy_fixes(tccd_dir=self.root, dry_run=False)
         self.assertIsNone(cli.boot.find_latest_boot_script(self.root))
 
@@ -109,7 +109,7 @@ class InspectorTests(unittest.TestCase):
             "System/Library/evil';touch /tmp/x;#", 1, "0644"]]}))
         result = cli.ramdisk_deploy.deploy_fixes(tccd_dir=self.root, include_h11_stages=("h11_stage",))
         self.assertFalse(result["complete"])
-        self.assertTrue(any("不支持的字符" in problem for problem in result["problems"]))
+        self.assertTrue(any("unsupported characters" in problem for problem in result["problems"]))
 
     def test_boot_bundle_hash_validation(self):
         bundle = self.root / "boot-bundle"
