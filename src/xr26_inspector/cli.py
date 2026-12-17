@@ -408,7 +408,13 @@ def main(argv=None):
                 if menu and do_exec and not resume_maintenance:
                     previous_state = load(Path(cfg["workspace"]) / "xr26-inspector/flash-state.json")
                     if "maintenance_ram_upload" in previous_state.get("completed", []):
-                        resume_maintenance = ask_yes("A maintenance ramdisk upload was already completed. Resume over SSH without uploading it again?")
+                        candidate_path = Path(cfg["workspace"]) / "xr26-inspector/maintenance-candidate-v12o/ticketed/packaging.json"
+                        current_candidate_hash = sha256(candidate_path) if candidate_path.is_file() else None
+                        previous_candidate_hash = previous_state.get("maintenance_candidate_sha256")
+                        if previous_candidate_hash and previous_candidate_hash == current_candidate_hash:
+                            resume_maintenance = ask_yes("The same maintenance candidate was already uploaded. Resume over SSH without uploading it again?")
+                        else:
+                            print("The previous maintenance upload predates this candidate or has no fingerprint; uploading the current maintenance candidate again.")
                 loader = args.loader or Path(_which("usbliter8ctl"))
                 irecovery = args.irecovery_tool or Path(_which("irecovery"))
                 if menu and do_exec:

@@ -282,6 +282,8 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
              "deploy_runtime_and_assets", "reboot"]
     state = {"steps": steps, "planned_files": preview["total_files"],
              "maintenance_target_ecid": f"{maintenance_proof['target']['ECID']:016X}",
+             "maintenance_candidate_sha256": (sha256(maintenance / "ticketed/packaging.json")
+                                               if (maintenance / "ticketed/packaging.json").is_file() else None),
              "device_write_performed": False, "completed": [], "boot_result": "unknown"}
     if not execute:
         return state
