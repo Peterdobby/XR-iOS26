@@ -450,8 +450,19 @@ class InspectorTests(unittest.TestCase):
                 self.uploads = []
                 self.syncs = []
                 self.fail_cleanup = False
+                self.mounts = {}
             def run(self, command, data=None, timeout=60):
                 self.commands.append(command)
+                if command == "/sbin/mount":
+                    return "\n".join(f"{device} on {mount} (apfs, local, journaled)"
+                                     for mount, device in self.mounts.items())
+                if command.startswith("/sbin/mount_apfs "):
+                    device, mount = command.split()[-2:]
+                    if mount in self.mounts:
+                        raise RuntimeError("Resource busy")
+                    self.mounts[mount] = device
+                if command.startswith("/usr/local/bin/xr26_fastcopy --umount "):
+                    self.mounts.pop(command.split()[-1], None)
                 if command == volume_check.VOLUME_COMMAND:
                     return "\n".join(f"{path}:{name}" for name, path in self.volumes.items())
                 if command == volume_check.IDENTITY_COMMAND:
@@ -502,11 +513,22 @@ class InspectorTests(unittest.TestCase):
         self.assertEqual(len(resumed["completed"]), 3)
         self.assertEqual(len(interrupted.uploads), 3)
         self.assertEqual(len(interrupted.syncs), 3)
+        live_resume = FakeRemote()
+        live_resume.volumes.update(system_deploy.EXPECTED_DEVICES)
+        live_resume.mounts["/mnt9"] = "/dev/disk1s9"
+        for name, mount in system_deploy.MOUNTS.items():
+            live_resume.markers[mount + "/.xr26-install-state.json"] = system_deploy._marker_content(
+                name, plan["target_volumes"][name]["sha384"], "in_progress").decode()
+        result = system_deploy.populate(plan, live_resume)
+        self.assertEqual(result["created"], [])
+        self.assertEqual(len(result["completed"]), 3)
+        self.assertNotIn("/sbin/mount_apfs /dev/disk1s9 /mnt9", live_resume.commands)
+        self.assertEqual(live_resume.mounts, {})
 
     def test_image_sync_uses_detachable_image_device(self):
         remote = object.__new__(system_deploy.USBRemote)
         calls = []
-        responses = iter(["/dev/disk3\n/dev/disk4s1\n", "", "FASTCOPY_DONE copied=1 errors=0", "", ""])
+        responses = iter(["/dev/disk3\n/dev/disk4s1\n", "", "", "FASTCOPY_DONE copied=1 errors=0", "", ""])
         def run(command, **_):
             calls.append(command)
             return next(responses)

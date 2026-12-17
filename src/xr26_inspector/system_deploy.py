@@ -40,6 +40,47 @@ def _marker_content(volume: str, digest: str, state: str) -> bytes:
     return (json.dumps({"volume": volume, "sha384": digest, "state": state}, sort_keys=True) + "\n").encode()
 
 
+def parse_mounts(text: str) -> list[tuple[str, str, set[str]]]:
+    entries = []
+    for line in text.splitlines():
+        match = re.fullmatch(r"(.+?) on (.+?) \(([^\n]*)\)", line.strip())
+        if match:
+            entries.append((match[1], match[2], {item.strip() for item in match[3].split(",")}))
+    return entries
+
+
+def ensure_mounted(remote, device: str, mount: str, *, readonly: bool = False,
+                   command: str | None = None) -> None:
+    """Reuse an exact device/mount pair, including after an interrupted run."""
+    def reusable() -> bool:
+        entries = parse_mounts(remote.run("/sbin/mount"))
+        at_target = [(source, options) for source, target, options in entries if target == mount]
+        elsewhere = [target for source, target, _ in entries if source == device and target != mount]
+        if elsewhere:
+            raise ValueError(f"{device} is already mounted at {', '.join(elsewhere)}; expected {mount}")
+        if not at_target:
+            return False
+        if len(at_target) != 1 or at_target[0][0] != device:
+            raise ValueError(f"Mountpoint {mount} is occupied by another device: {at_target[0][0]}")
+        read_only = bool({"read-only", "ro"} & at_target[0][1])
+        if read_only != readonly:
+            raise ValueError(f"{device} at {mount} is {'read-only' if read_only else 'writable'}; "
+                             f"expected {'read-only' if readonly else 'writable'}")
+        print(f"Resume: {device} already mounted at {mount}; reusing", flush=True)
+        return True
+
+    if reusable():
+        return
+    mount_command = command or f"/sbin/mount_apfs {'-o ro ' if readonly else ''}{_quote(device)} {_quote(mount)}"
+    try:
+        remote.run(mount_command, timeout=120)
+    except RuntimeError:
+        # A mount can have succeeded in another process between listing and mounting.
+        if reusable():
+            return
+        raise
+
+
 class USBRemote:
     def __init__(self, key: Path, port: int = 2223, *, verify_transfers: bool = True):
         if not key.is_file():
@@ -238,9 +279,12 @@ class USBRemote:
         if disk_number <= 1:
             raise ValueError("镜像源意外指向设备内部卷")
         base = f"/dev/disk{disk_number}"
+        source_mounted = False
         try:
-            self.run(f"/sbin/mount_apfs -o ro {_quote(source_dev)} /mnt1 || "
-                     f"/sbin/mount_hfs -o ro {_quote(source_dev)} /mnt1", timeout=120)
+            ensure_mounted(self, source_dev, "/mnt1", readonly=True,
+                           command=f"/sbin/mount_apfs -o ro {_quote(source_dev)} /mnt1 || "
+                                   f"/sbin/mount_hfs -o ro {_quote(source_dev)} /mnt1")
+            source_mounted = True
             print(f"Syncing staged image tree {staged} -> {destination}; this can take several minutes", flush=True)
             result = self.run(f"/usr/local/bin/xr26_fastcopy --sync-tree /mnt1 {_quote(destination)}",
                               timeout=7200)
@@ -250,16 +294,21 @@ class USBRemote:
             return result
         finally:
             try:
-                self.run("/usr/local/bin/xr26_fastcopy --umount /mnt1", timeout=120)
+                if source_mounted:
+                    self.run("/usr/local/bin/xr26_fastcopy --umount /mnt1", timeout=120)
             finally:
                 try:
                     self.run(f"/usr/sbin/hdik -e {_quote(base)}", timeout=120)
                 except RuntimeError as error:
-                    mounts = self.run("/sbin/mount")
-                    if " on /mnt1 " not in mounts and source_dev not in mounts:
-                        print(f"Temporary image {base} is already unmounted; continuing after hdik eject warning", flush=True)
+                    if not source_mounted:
+                        print(f"Temporary image {base} could not be ejected after mount failure: {error}", flush=True)
+                        # Keep the original mount conflict as the reported failure.
                     else:
-                        raise error
+                        mounts = self.run("/sbin/mount")
+                        if " on /mnt1 " not in mounts and source_dev not in mounts:
+                            print(f"Temporary image {base} is already unmounted; continuing after hdik eject warning", flush=True)
+                        else:
+                            raise error
 
 
 def _layout(remote) -> tuple[dict[str, str], dict]:
@@ -290,14 +339,14 @@ def populate(plan: dict, remote) -> dict:
                 volumes, after = _layout(remote)
                 if after["native_volumes"] != native_before or volumes.get(name) != EXPECTED_DEVICES[name]:
                     raise ValueError(f"创建 {name} 后卷布局不符合预期，停止后续写入")
-                remote.run(f"/sbin/mount_apfs {_quote(EXPECTED_DEVICES[name])} {_quote(MOUNTS[name])}", timeout=120)
+                ensure_mounted(remote, EXPECTED_DEVICES[name], MOUNTS[name])
                 mounted.append(name)
                 marker = MOUNTS[name] + "/.xr26-install-state.json"
                 remote.run(f"/bin/cat > {_quote(marker)}",
                            _marker_content(name, plan["target_volumes"][name]["sha384"], "in_progress"))
         for name, device in EXPECTED_DEVICES.items():
             if name not in mounted:
-                remote.run(f"/sbin/mount_apfs {_quote(device)} {_quote(MOUNTS[name])}", timeout=120)
+                ensure_mounted(remote, device, MOUNTS[name])
                 mounted.append(name)
         for name in ORDER:
             record = plan["target_volumes"][name]
