@@ -10,6 +10,45 @@ from xr26_inspector.config import save
 
 
 class CliKeyTests(unittest.TestCase):
+    def test_resume_menu_uses_existing_ssh_without_ticket_or_ram_upload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_file = root / "config.json"
+            save(config_file, {"workspace": directory,
+                **{role: str(root / f"{role}.ipsw") for role in ("xr", "ipad", "phone")}})
+            key = root / "key"
+            key.write_bytes(b"key fixture")
+            with patch.object(cli, "CONFIG", config_file), patch.object(
+                    cli, "ssh_private_key_path", return_value=key), patch.object(
+                    cli.ticket_fetch, "fetch") as fetch, patch.object(
+                    cli.workflow, "make_custom") as build, patch.object(
+                    cli.workflow, "flash", return_value={"completed": []}) as flash, patch(
+                    "builtins.input", side_effect=["r", "n", "0"]), patch("builtins.print"):
+                self.assertEqual(cli.main([]), 0)
+            self.assertTrue(flash.call_args.kwargs["execute"])
+            self.assertTrue(flash.call_args.kwargs["maintenance_ready"])
+            fetch.assert_not_called()
+            build.assert_not_called()
+
+    def test_flash_offers_ssh_resume_for_old_checkpoint_without_fingerprint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_file = root / "config.json"
+            save(config_file, {"workspace": directory,
+                **{role: str(root / f"{role}.ipsw") for role in ("xr", "ipad", "phone")}})
+            save(root / "xr26-inspector/flash-state.json", {"completed": ["maintenance_ram_upload"]})
+            key = root / "key"
+            key.write_bytes(b"key fixture")
+            with patch.object(cli, "CONFIG", config_file), patch.object(
+                    cli, "ssh_private_key_path", return_value=key), patch.object(
+                    cli.ticket_fetch, "fetch") as fetch, patch.object(
+                    cli.workflow, "flash", return_value={"completed": []}) as flash, patch(
+                    "builtins.input", side_effect=["f", "y", "y", "n", "0"]) as inputs, patch("builtins.print"):
+                self.assertEqual(cli.main([]), 0)
+            self.assertTrue(flash.call_args.kwargs["maintenance_ready"])
+            self.assertTrue(any("Continue through" in call.args[0] for call in inputs.call_args_list))
+            fetch.assert_not_called()
+
     def test_maintenance_key_rejects_ed25519_and_generates_rsa(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

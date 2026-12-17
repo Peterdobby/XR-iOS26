@@ -5,7 +5,6 @@ import plistlib
 import tempfile
 import unittest
 import zipfile
-import io
 import hashlib
 from pathlib import Path
 from unittest.mock import patch
@@ -437,12 +436,17 @@ class InspectorTests(unittest.TestCase):
                 self.markers = {}
                 self.commands = []
                 self.uploads = []
+                self.syncs = []
+                self.fail_cleanup = False
             def run(self, command, data=None, timeout=60):
                 self.commands.append(command)
                 if command == volume_check.VOLUME_COMMAND:
                     return "\n".join(f"{path}:{name}" for name, path in self.volumes.items())
                 if command == volume_check.IDENTITY_COMMAND:
                     return '"target-type" = <"N841">'
+                if command.startswith("/bin/rm -f") and self.fail_cleanup:
+                    self.fail_cleanup = False
+                    raise RuntimeError("simulated cleanup interruption")
                 if command.startswith("/sbin/newfs_apfs"):
                     name = command.split()[3]
                     self.volumes[name] = system_deploy.EXPECTED_DEVICES[name]
@@ -454,6 +458,7 @@ class InspectorTests(unittest.TestCase):
             def upload_verified(self, source, destination, expected_sha384):
                 self.uploads.append(destination)
             def sync_image(self, staged, destination):
+                self.syncs.append(destination)
                 return "FASTCOPY_DONE errors=0"
         plan = {"target_volumes": {name: {"image": str(self.root / (name + ".dmg")),
                    "sha384": "a" * 96} for name in system_deploy.EXPECTED_DEVICES}}
@@ -475,6 +480,16 @@ class InspectorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "原生卷布局不匹配"):
             system_deploy.populate(plan, bad)
         self.assertFalse(any("newfs_apfs" in cmd for cmd in bad.commands))
+        interrupted = FakeRemote()
+        interrupted.fail_cleanup = True
+        with self.assertRaisesRegex(RuntimeError, "cleanup interruption"):
+            system_deploy.populate(plan, interrupted)
+        self.assertEqual(len(interrupted.uploads), 1)
+        self.assertEqual(len(interrupted.syncs), 1)
+        resumed = system_deploy.populate(plan, interrupted)
+        self.assertEqual(len(resumed["completed"]), 3)
+        self.assertEqual(len(interrupted.uploads), 3)
+        self.assertEqual(len(interrupted.syncs), 3)
 
     def test_image_sync_uses_detachable_image_device(self):
         remote = object.__new__(system_deploy.USBRemote)
@@ -508,37 +523,6 @@ class InspectorTests(unittest.TestCase):
         remote.run = run
         self.assertIn("errors=0", remote.sync_image("/mnt9/_stage/image.dmg", "/mnt10"))
         self.assertIn("/usr/sbin/hdik -e /dev/disk4", calls)
-
-    def test_upload_verified_resumes_existing_partial_file(self):
-        source = self.root / "image.dmg"
-        source.write_bytes(b"abcdefghij")
-        remote = object.__new__(system_deploy.USBRemote)
-        remote.options = []
-        commands = []
-        def run(command, **_):
-            commands.append(command)
-            if command.startswith("/bin/ls -ln"):
-                return "-rw-r--r-- 1 root wheel 4 Jan 1 00:00 image.dmg.partial"
-            return ""
-        remote.run = run
-        class Process:
-            def __init__(self, output=b""):
-                class Stdin(io.BytesIO):
-                    def close(self):
-                        self.closed_for_test = True
-                self.stdin = Stdin()
-                self.stdout = io.BytesIO(output)
-                self.stderr = io.BytesIO()
-                self._returncode = 0
-            def poll(self): return self._returncode
-            def wait(self, **_): return self._returncode
-            def kill(self): self._returncode = -9
-        upload = Process()
-        readback = Process(b"abcdefghij")
-        with patch.object(system_deploy.subprocess, "Popen", side_effect=[upload, readback]) as popen:
-            remote.upload_verified(source, "/mnt9/image.dmg", hashlib.sha384(b"abcdefghij").hexdigest())
-        self.assertIn(">> /mnt9/image.dmg.partial", popen.call_args_list[0].args[0][-1])
-        self.assertEqual(upload.stdin.getvalue(), b"efghij")
 
     def test_apfs_role_backup_inspection(self):
         block = bytearray(4096)

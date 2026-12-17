@@ -271,6 +271,10 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
     with system_deploy.USBRemote(ssh_key) as remote:
         _stage_progress(2, len(steps), "Checking device identity and populating XR26 volumes")
         role_apply.verify_identity(remote, maintenance_proof["target"]["ECID"])
+        if maintenance_ready:
+            state["completed"].append("maintenance_ram_upload")
+            state["resumed_over_ssh"] = True
+        save(root / "flash-state.json", state)
         system_deploy.populate(plan, remote)
         state["completed"].append("populate_xr26_volumes")
         state["device_write_performed"] = True

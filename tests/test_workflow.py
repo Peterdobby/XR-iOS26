@@ -103,6 +103,8 @@ class WorkflowTests(unittest.TestCase):
             result = workflow.flash(self.config, loader=Path("loader"), irecovery=Path("irecovery"),
                                     ssh_key=Path("key"), execute=True, maintenance_ready=True)
         self.assertEqual(order, ["identity", "volumes", "data", "preboot", "resources", "overlays", "roles"])
+        self.assertTrue(result["resumed_over_ssh"])
+        self.assertIn("maintenance_ram_upload", result["completed"])
         self.assertTrue(result["awaiting_pwned_dfu_for_disk_boot"])
         self.assertTrue((self.root / "xr26-inspector/flash-state.json").exists())
 

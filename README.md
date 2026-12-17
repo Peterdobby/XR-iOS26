@@ -19,6 +19,10 @@ For three locally downloaded official IPSWs, use the two main commands:
 ./xr26.sh flash
 ```
 
+To continue an interrupted installation while the XR is still in the maintenance ramdisk, select **R — Resume Flash** or run `./xr26.sh resume`. This starts execution over the existing USB SSH connection and checks the live XR identity before writing. It skips DFU ticket fetching and maintenance RAM upload. Keep the same workspace, IPSWs and SSH key. A failed SSH connection stops the resume without rebooting the device.
+
+Resume reuses completed volumes using their device-local installation markers. It verifies a saved staging DMG with SHA-384 and reuses it without uploading again. For a `.partial` upload it compares the saved bytes with the local source prefix before appending only the missing bytes, then verifies the full image. Verification still reads existing bytes, so its progress can take time. A `files_synced` marker also lets cleanup resume after tree copy finishes. An old checkpoint without a maintenance candidate fingerprint can now use SSH resume.
+
 For `--fetch-ticket`, put the target XR in usbliter8 pwned DFU first. `make-custom` can also use `--ticket /path/to/current.im4m`. Without a current ticket it builds raw inputs, then `flash` stops before any device write.
 The maintenance Dropbear build accepts RSA keys. The CLI reuses a compatible local RSA key or generates one in its private application directory; an explicit `--ssh-key` must point to an unencrypted RSA key.
 

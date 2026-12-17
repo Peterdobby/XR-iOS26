@@ -23,9 +23,10 @@ EXPECTED_DEVICES = {"XR26-System": "/dev/disk1s9", "XR26-SysOS": "/dev/disk1s10"
 ORDER = ("XR26-SysOS", "XR26-AppOS", "XR26-System")
 
 
-def _progress(label: str, done: int, total: int, started: float, *, final: bool = False) -> None:
+def _progress(label: str, done: int, total: int, started: float, *, final: bool = False,
+              start_bytes: int = 0) -> None:
     elapsed = max(time.monotonic() - started, 0.001)
-    rate = done / elapsed
+    rate = (done - start_bytes) / elapsed
     percent = 100.0 if total == 0 else min(done * 100.0 / total, 100.0)
     print(f"\r{label}: {percent:6.2f}% {done / 2**20:,.1f}/{total / 2**20:,.1f} MiB "
           f"{rate / 2**20:,.1f} MiB/s", end="\n" if final else "", flush=True)
@@ -105,28 +106,71 @@ class USBRemote:
             raise RuntimeError(f"APFS 原始块读取失败: {address}")
         return response.stdout
 
-    def remote_file_size(self, path: str) -> int:
-        """Read a remote regular-file size using the stock ramdisk /bin/ls."""
-        output = self.run(f"/bin/ls -ln {_quote(path)} 2>/dev/null || true").strip()
-        if not output:
-            return 0
-        fields = output.split()
-        if len(fields) < 5 or not fields[4].isdigit():
-            raise ValueError(f"Cannot parse remote file size: {path}: {output}")
-        return int(fields[4])
+    def _read_image_hash(self, path: str, total: int, *, local_prefix: Path | None = None) -> tuple[int, str]:
+        """Read and hash bytes without depending on ls/stat/wc in the ramdisk."""
+        digest = hashlib.sha384()
+        local_digest = hashlib.sha384()
+        local = local_prefix.open("rb") if local_prefix else None
+        started = time.monotonic()
+        done = 0
+        process = subprocess.Popen(["ssh", *self.options, f"/bin/cat {_quote(path)}"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            while chunk := process.stdout.read(8 * 1024**2):
+                digest.update(chunk)
+                done += len(chunk)
+                if done > total:
+                    raise ValueError(f"Saved image is larger than the selected source: {path}")
+                if local is not None:
+                    local_digest.update(local.read(len(chunk)))
+                if done == total or done % (64 * 1024**2) < len(chunk):
+                    _progress(f"Verify saved {Path(path).name}", done, total, started)
+            stderr = process.stderr.read()
+            if process.wait(timeout=3600):
+                raise RuntimeError(f"Image readback failed: {path}\n{stderr.decode(errors='replace')}")
+            if local is not None and digest.digest() != local_digest.digest():
+                raise ValueError(f"Saved partial image does not match the selected source prefix: {path}; saved bytes preserved")
+            _progress(f"Verify saved {Path(path).name}", done, total, started, final=True)
+            return done, digest.hexdigest()
+        finally:
+            if local is not None:
+                local.close()
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdout.close()
+            process.stderr.close()
+
+    def _image_exists(self, path: str) -> bool:
+        output = self.run(f"[ -f {_quote(path)} ] && echo YES || echo NO").strip()
+        if output not in ("YES", "NO"):
+            raise ValueError(f"Cannot determine whether a saved image exists: {path}")
+        return output == "YES"
 
     def upload_verified(self, source: Path, destination: str, expected_sha384: str) -> None:
         partial = destination + ".partial"
         self.run(f"/bin/mkdir -p {_quote(str(Path(destination).parent))}")
         total = source.stat().st_size
-        offset = self.remote_file_size(partial)
-        if offset > total:
-            self.run(f"/bin/rm -f {_quote(partial)}")
-            offset = 0
-        if offset == total:
-            print(f"Resuming {source.name}: partial upload is already complete ({total / 2**30:.2f} GiB)", flush=True)
-        else:
-            print(f"Uploading {source.name} to {destination} ({total / 2**30:.2f} GiB) from {offset / 2**20:,.1f} MiB")
+        if total <= 0:
+            raise ValueError(f"Source image is empty: {source}")
+        if self._image_exists(destination):
+            print(f"Found staged image {destination}; checking it for reuse", flush=True)
+            size, digest = self._read_image_hash(destination, total)
+            if size != total or digest != expected_sha384:
+                raise ValueError(f"Staged image does not match the selected IPSW: {destination}; saved bytes preserved")
+            print(f"Reusing verified {source.name}; no upload required", flush=True)
+            return
+        offset = 0
+        if self._image_exists(partial):
+            print(f"Checking saved partial upload {partial}", flush=True)
+            offset, prefix_hash = self._read_image_hash(partial, total, local_prefix=source)
+            if offset == total:
+                if prefix_hash != expected_sha384:
+                    raise ValueError(f"Complete partial image SHA-384 mismatch: {partial}")
+                self.run(f"/bin/mv {_quote(partial)} {_quote(destination)}")
+                print(f"Reusing complete partial upload {source.name}; no upload required", flush=True)
+                return
+        print(f"Uploading {source.name} to {destination} ({total / 2**30:.2f} GiB) from {offset / 2**20:,.1f} MiB", flush=True)
         started = time.monotonic()
         if offset < total:
             redirect = ">>" if offset else ">"
@@ -140,36 +184,23 @@ class USBRemote:
                         process.stdin.write(chunk)
                         done += len(chunk)
                         if done == total or done % (64 * 1024**2) < len(chunk):
-                            _progress(f"Upload {source.name}", done, total, started)
+                            _progress(f"Upload {source.name}", done, total, started, start_bytes=offset)
                 process.stdin.close()
                 stderr = process.stderr.read()
                 if process.wait(timeout=3600):
                     raise RuntimeError(f"Image upload failed: {source.name}\n{stderr.decode(errors='replace')}")
-                _progress(f"Upload {source.name}", done, total, started, final=True)
+                _progress(f"Upload {source.name}", done, total, started, final=True, start_bytes=offset)
             finally:
                 if process.poll() is None:
                     process.kill()
                     process.wait()
-        digest = hashlib.sha384()
-        started = time.monotonic()
-        done = 0
+                process.stdin.close()
+                process.stdout.close()
+                process.stderr.close()
         print(f"Reading back {destination} ({total / 2**30:.2f} GiB)")
-        process = subprocess.Popen(["ssh", *self.options, f"/bin/cat {_quote(partial)}"],
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        try:
-            while chunk := process.stdout.read(8 * 1024**2):
-                digest.update(chunk)
-                done += len(chunk)
-                if done == total or done % (64 * 1024**2) < len(chunk):
-                    _progress(f"Readback {source.name}", done, total, started)
-            stderr = process.stderr.read()
-            if process.wait(timeout=3600) or digest.hexdigest() != expected_sha384:
-                raise ValueError(f"Device image readback mismatch: {destination} {stderr.decode(errors='replace')}")
-            _progress(f"Readback {source.name}", done, total, started, final=True)
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
+        size, digest = self._read_image_hash(partial, total)
+        if size != total or digest != expected_sha384:
+            raise ValueError(f"Device image readback mismatch: {destination}; partial file preserved")
         self.run(f"/bin/mv {_quote(partial)} {_quote(destination)}")
 
     def sync_image(self, staged: str, destination: str) -> str:
@@ -250,19 +281,25 @@ def populate(plan: dict, remote) -> dict:
             existing = remote.run(f"/bin/cat {_quote(marker)} 2>/dev/null || true").strip()
             expected_complete = _marker_content(name, record["sha384"], "complete").decode().strip()
             expected_started = _marker_content(name, record["sha384"], "in_progress").decode().strip()
+            expected_synced = _marker_content(name, record["sha384"], "files_synced").decode().strip()
             if existing == expected_complete:
+                print(f"Resume: {name} is already complete; skipping upload and copy", flush=True)
                 completed.append(name)
                 continue
-            if existing and existing != expected_started:
+            if existing and existing not in (expected_started, expected_synced):
                 raise ValueError(f"目标卷已有不匹配的安装标记: {name}")
             if not existing and name not in created:
                 raise ValueError(f"已有 {name} 卷缺少安装标记，拒绝覆盖")
-            remote.run(f"/bin/cat > {_quote(marker)}", _marker_content(name, record["sha384"], "in_progress"))
             stage_mount = "/mnt11" if name == "XR26-System" else "/mnt9"
             staged = stage_mount + "/_xr26_stage/" + name + ".dmg"
-            remote.upload_verified(Path(record["image"]), staged, record["sha384"])
-            remote.sync_image(staged, mount)
-            remote.run(f"/bin/rm -f {_quote(staged)}")
+            if existing != expected_synced:
+                remote.run(f"/bin/cat > {_quote(marker)}", _marker_content(name, record["sha384"], "in_progress"))
+                remote.upload_verified(Path(record["image"]), staged, record["sha384"])
+                remote.sync_image(staged, mount)
+                remote.run(f"/bin/cat > {_quote(marker)}", _marker_content(name, record["sha384"], "files_synced"))
+            else:
+                print(f"Resume: {name} files are synced; finishing cleanup", flush=True)
+            remote.run(f"/bin/rm -f {_quote(staged)} {_quote(staged + '.partial')}")
             remote.run(f"/bin/cat > {_quote(marker)}", _marker_content(name, record["sha384"], "complete"))
             completed.append(name)
     finally:

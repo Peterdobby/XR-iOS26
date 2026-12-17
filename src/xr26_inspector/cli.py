@@ -17,6 +17,7 @@ MENU = """
   iOS 26.0.1 for iPhone XR (N841AP)  ·  Interactive CLI
   M  Make Custom · Build locally from official IPSWs
   F  Flash       · Review or run device installation
+  R  Resume Flash · Continue installation over existing USB SSH
   1  Check environment and disk space
   2  Configure workspace and three official IPSWs
   8  Verify local IPSWs
@@ -228,7 +229,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "make-custom", "flash", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit", "plan-data-role", "build-role-helper", "maintenance-candidate", "finalize-maintenance", "boot-maintenance-candidate", "boot-disk-candidate", "apply-data-role", "prepare-data", "prepare-preboot", "audit-boot-lineage", "stage-device-fixes", "stage-boot-overlays", "fetch-ticket", "stage-boot-source"],
+        choices=["menu", "make-custom", "flash", "resume", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit", "plan-data-role", "build-role-helper", "maintenance-candidate", "finalize-maintenance", "boot-maintenance-candidate", "boot-disk-candidate", "apply-data-role", "prepare-data", "prepare-preboot", "audit-boot-lineage", "stage-device-fixes", "stage-boot-overlays", "fetch-ticket", "stage-boot-source"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="Directory containing the three official IPSWs")
     parser.add_argument("--existing-bundle", type=Path, help="Existing boot bundle for adopt or legacy commands")
@@ -274,7 +275,7 @@ def main(argv=None):
     source = args.source or (sibling if sibling.is_dir() else Path.cwd())
     menu = args.action == "menu"
     actions = {
-        "m": "make-custom", "f": "flash",
+        "m": "make-custom", "f": "flash", "r": "resume",
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
         "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes", "21": "apfs-role-audit", "22": "plan-data-role", "23": "build-role-helper", "24": "maintenance-candidate", "25": "finalize-maintenance", "26": "boot-maintenance-candidate", "27": "boot-disk-candidate", "28": "apply-data-role", "29": "prepare-data", "30": "prepare-preboot", "31": "audit-boot-lineage", "32": "stage-device-fixes", "33": "stage-boot-overlays", "34": "fetch-ticket", "35": "stage-boot-source",
     }
@@ -293,7 +294,7 @@ def main(argv=None):
                     if choice == "0":
                         continue
                 if choice not in actions:
-                    print("Choose M, F, 1, 2, 8, or A for advanced stages")
+                    print("Choose M, F, R, 1, 2, 8, or A for advanced stages")
                     continue
                 action = actions[choice]
 
@@ -398,23 +399,19 @@ def main(argv=None):
                         execute=args.execute, maintenance_ready=args.maintenance_ready,
                         serial=Path(args.serial) if args.capture_serial else None)
                     print(f"Full workflow {'device installation stages finished' if args.execute else 'dry-run passed'}: {state['planned_files']} planned files. Device boot still needs validation.")
-            elif action == "flash":
+            elif action in ("flash", "resume"):
                 cfg = settings(CONFIG)
                 if not cfg:
                     raise ValueError("Run make-custom first")
                 key = ssh_private_key_path(cfg, args.ssh_key)
-                do_exec = args.execute or (menu and ask_yes("Execute device installation with the built candidates now?"))
-                resume_maintenance = args.maintenance_ready
+                do_exec = action == "resume" or args.execute or (menu and ask_yes("Execute device installation with the built candidates now?"))
+                resume_maintenance = action == "resume" or args.maintenance_ready
+                if action == "resume":
+                    print("Resuming installation over USB SSH. The live XR identity will be checked before writes.", flush=True)
                 if menu and do_exec and not resume_maintenance:
                     previous_state = load(Path(cfg["workspace"]) / "xr26-inspector/flash-state.json")
                     if "maintenance_ram_upload" in previous_state.get("completed", []):
-                        candidate_path = Path(cfg["workspace"]) / "xr26-inspector/maintenance-candidate-v12o/ticketed/packaging.json"
-                        current_candidate_hash = sha256(candidate_path) if candidate_path.is_file() else None
-                        previous_candidate_hash = previous_state.get("maintenance_candidate_sha256")
-                        if previous_candidate_hash and previous_candidate_hash == current_candidate_hash:
-                            resume_maintenance = ask_yes("The same maintenance candidate was already uploaded. Resume over SSH without uploading it again?")
-                        else:
-                            print("The previous maintenance upload predates this candidate or has no fingerprint; uploading the current maintenance candidate again.")
+                        resume_maintenance = ask_yes("Continue through the maintenance ramdisk already running on the XR? Select Y to resume over USB SSH")
                 loader = args.loader or Path(_which("usbliter8ctl"))
                 irecovery = args.irecovery_tool or Path(_which("irecovery"))
                 if menu and do_exec:
