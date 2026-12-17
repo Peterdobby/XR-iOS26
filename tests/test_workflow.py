@@ -57,7 +57,7 @@ class WorkflowTests(unittest.TestCase):
                 "phone": {"sha256": "c"}}), patch.object(workflow.system_deploy, "USBRemote") as remote:
             with self.assertRaisesRegex(ValueError, "rerun make-custom"):
                 workflow.flash(self.config, loader=Path("loader"), irecovery=Path("irecovery"),
-                               ssh_key=Path("key"))
+                               ssh_key=Path("key"), execute=True)
         remote.assert_not_called()
 
     def test_ticket_raw_candidates_after_build_without_device_writes(self):
