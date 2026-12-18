@@ -51,6 +51,27 @@ def parse_mounts(text: str) -> list[tuple[str, str, set[str]]]:
     return entries
 
 
+def image_devices(output: str) -> tuple[str, str]:
+    """Return (mountable volume, backing image disk) from hdik's attach output.
+
+    An APFS image can expose disk5, its partition disk5s1, a synthesized
+    container disk6 and volume disk6s1. Eject disk5, rather than disk6.
+    """
+    devices = re.findall(r"^(/dev/disk\d+(?:s\d+)*)\b", output, re.M)
+    slices = [device for device in devices if re.fullmatch(r"/dev/disk\d+(?:s\d+)+", device)]
+    if not slices:
+        raise ValueError("Cannot identify a mountable volume in hdik output")
+    if any(int(re.match(r"/dev/disk(\d+)", device).group(1)) <= 1 for device in devices):
+        raise ValueError("镜像源意外指向设备内部卷")
+    whole_disks = [device for device in devices if re.fullmatch(r"/dev/disk\d+", device)]
+    # Some hdik versions print only a slice for a directly mountable image.
+    # A single disk number is unambiguous; multiple numbers require a root.
+    parents = {re.match(r"/dev/disk\d+", device).group(0) for device in devices}
+    if not whole_disks and len(parents) != 1:
+        raise ValueError("Cannot identify the backing image disk in hdik output")
+    return slices[-1], whole_disks[0] if whole_disks else next(iter(parents))
+
+
 def ensure_mounted(remote, device: str, mount: str, *, readonly: bool = False,
                    command: str | None = None) -> None:
     """Reuse an exact device/mount pair, including after an interrupted run."""
@@ -321,14 +342,7 @@ class USBRemote:
 
     def sync_image(self, staged: str, destination: str) -> str:
         output = self.run(f"/usr/sbin/hdik -nomount {_quote(staged)}", timeout=120)
-        slices = re.findall(r"/dev/(disk\d+s\d+)", output)
-        if not slices:
-            raise ValueError(f"无法识别镜像设备节点: {staged}")
-        source_dev = "/dev/" + slices[-1]
-        disk_number = int(re.match(r"disk(\d+)", slices[-1]).group(1))
-        if disk_number <= 1:
-            raise ValueError("镜像源意外指向设备内部卷")
-        base = f"/dev/disk{disk_number}"
+        source_dev, base = image_devices(output)
         source_mounted = False
         try:
             ensure_mounted(self, source_dev, "/mnt1", readonly=True,
@@ -354,11 +368,15 @@ class USBRemote:
                         print(f"Temporary image {base} could not be ejected after mount failure: {error}", flush=True)
                         # Keep the original mount conflict as the reported failure.
                     else:
-                        mounts = self.run("/sbin/mount")
-                        if " on /mnt1 " not in mounts and source_dev not in mounts:
-                            print(f"Temporary image {base} is already unmounted; continuing after hdik eject warning", flush=True)
+                        # Unmounting the image's filesystem does not detach its
+                        # backing file. A leaked attachment keeps the staging
+                        # volume busy even after the DMG pathname is deleted.
+                        present = self.run(f"if [ -e {_quote(base)} ]; then echo PRESENT; else echo GONE; fi").strip()
+                        if present == "GONE":
+                            print(f"Temporary image {base} is already detached; continuing after hdik eject warning", flush=True)
                         else:
-                            raise error
+                            raise RuntimeError(f"Temporary image {base} is still attached; its backing volume cannot "
+                                               f"be safely unmounted. Copied files are retained.\n{error}") from error
 
 
 def _layout(remote) -> tuple[dict[str, str], dict]:

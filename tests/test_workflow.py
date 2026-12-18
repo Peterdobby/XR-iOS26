@@ -117,6 +117,38 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "固件来源"):
             workflow._verify_bundle_firmware(bundle, dict(hashes, ipad="d" * 64))
 
+    def test_volume_cleanup_failure_does_not_report_no_writes_or_continue_to_data(self):
+        def populate(*_):
+            checkpoint = load(self.root / "xr26-inspector/flash-state.json")
+            self.assertTrue(checkpoint["device_write_attempted"])
+            self.assertIsNone(checkpoint["device_write_performed"])
+            self.assertEqual(checkpoint["volume_population_status"], "in_progress")
+            raise RuntimeError("copied system but volume unmount is busy")
+
+        with patch.object(workflow, "audit", return_value={
+                "xr": {"sha256": "a"}, "ipad": {"sha256": "b"}, "phone": {"sha256": "c"}}), patch.object(
+                workflow.boot_transport, "validate_maintenance", return_value={"target": {"ECID": 123}}), patch.object(
+                workflow.boot_transport, "validate_disk"), patch.object(
+                workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
+                workflow, "built_inputs", return_value={}), patch.object(
+                workflow, "overlay_inputs", return_value={}), patch.object(
+                workflow.trustcache, "missing_cdhashes", return_value=[]), patch.object(
+                workflow.ramdisk_deploy, "deploy_fixes", return_value={"complete": True, "total_files": 218}), patch.object(
+                workflow.system_deploy, "USBRemote", return_value=FakeRemote()), patch.object(
+                workflow.role_apply, "verify_identity"), patch.object(
+                workflow.system_deploy, "populate", side_effect=populate), patch.object(
+                workflow.data_prepare, "prepare") as data:
+            with self.assertRaisesRegex(RuntimeError, "unmount is busy"):
+                workflow.flash(self.config, loader=Path("loader"), irecovery=Path("irecovery"),
+                               ssh_key=Path("key"), execute=True, maintenance_ready=True)
+        checkpoint = load(self.root / "xr26-inspector/flash-state.json")
+        self.assertIsNone(checkpoint["device_write_performed"])
+        self.assertTrue(checkpoint["device_write_attempted"])
+        self.assertEqual(checkpoint["volume_population_status"], "failed")
+        self.assertEqual(checkpoint["failure"]["stage"], "populate_xr26_volumes")
+        self.assertNotIn("populate_xr26_volumes", checkpoint["completed"])
+        data.assert_not_called()
+
     def test_overlay_build_inputs_reject_tampering(self):
         from xr26_inspector.runtime_build import sha256
         folder = self.root / "overlays"

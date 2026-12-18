@@ -261,7 +261,8 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
              "maintenance_target_ecid": f"{maintenance_proof['target']['ECID']:016X}",
              "maintenance_candidate_sha256": (sha256(maintenance / "ticketed/packaging.json")
                                                if (maintenance / "ticketed/packaging.json").is_file() else None),
-             "device_write_performed": False, "completed": [], "boot_result": "unknown"}
+             "device_write_performed": False, "device_write_attempted": False,
+             "completed": [], "boot_result": "unknown"}
     if not execute:
         return state
     if not maintenance_ready:
@@ -276,10 +277,22 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         if maintenance_ready:
             state["completed"].append("maintenance_ram_upload")
             state["resumed_over_ssh"] = True
+        # A stage can copy gigabytes before its final unmount fails. Until it
+        # returns, a boolean False would wrongly claim that no writes occurred.
+        state.update(device_write_attempted=True, device_write_performed=None,
+                     volume_population_status="in_progress")
         save(root / "flash-state.json", state)
-        system_deploy.populate(plan, remote)
+        try:
+            system_deploy.populate(plan, remote)
+        except BaseException as error:
+            state["volume_population_status"] = "interrupted" if isinstance(error, KeyboardInterrupt) else "failed"
+            state["failure"] = {"stage": "populate_xr26_volumes", "type": type(error).__name__,
+                                "message": str(error)}
+            save(root / "flash-state.json", state)
+            raise
         state["completed"].append("populate_xr26_volumes")
         state["device_write_performed"] = True
+        state["volume_population_status"] = "complete"
         save(root / "flash-state.json", state)
         _stage_progress(3, len(steps), "Preparing XR26 Data")
         data_prepare.prepare(remote, maintenance_proof["target"]["ECID"], execute=True)

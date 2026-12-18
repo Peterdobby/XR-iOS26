@@ -535,12 +535,12 @@ class InspectorTests(unittest.TestCase):
         remote.run = run
         self.assertIn("errors=0", remote.sync_image("/mnt9/_stage/image.dmg", "/mnt10"))
         self.assertEqual(calls[-2:], ["/usr/local/bin/xr26_fastcopy --umount /mnt1",
-                                      "/usr/sbin/hdik -e /dev/disk4"])
+                                      "/usr/sbin/hdik -e /dev/disk3"])
         remote.run = lambda command, **_: "/dev/disk1s9\n"
         with self.assertRaisesRegex(ValueError, "内部卷"):
             remote.sync_image("/mnt9/_stage/image.dmg", "/mnt10")
 
-    def test_image_sync_ignores_already_unmounted_hdik_error(self):
+    def test_image_sync_ignores_eject_warning_only_when_backing_disk_is_gone(self):
         remote = object.__new__(system_deploy.USBRemote)
         calls = []
         def run(command, **_):
@@ -551,6 +551,8 @@ class InspectorTests(unittest.TestCase):
                 return "UMOUNT_OK"
             if command == "/usr/sbin/hdik -e /dev/disk4":
                 raise RuntimeError("hdik eject failed")
+            if command.startswith("if [ -e /dev/disk4 ]"):
+                return "GONE"
             if command == "/sbin/mount":
                 return ""
             return "FASTCOPY_DONE errors=0"
