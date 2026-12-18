@@ -15,6 +15,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from .apfs_role import BLOCK_SIZE
 from .ramdisk_deploy import build_ssh_opts, select_usbmux_device
 from .system_plan import TARGETS
 from .volume_check import IDENTITY_COMMAND, VOLUME_COMMAND, assess, parse_volumes
@@ -218,6 +219,40 @@ class USBRemote:
         if response.returncode or len(response.stdout) != 4096:
             raise RuntimeError(f"APFS 原始块读取失败: {address}")
         return response.stdout
+
+    def read_blocks(self, address: int, count: int) -> bytes:
+        """Read checkpoint blocks in one helper call, or grouped legacy calls."""
+        if not isinstance(address, int) or not isinstance(count, int) or address < 0 or not 1 <= count <= 4096:
+            raise ValueError("Invalid APFS block range")
+        total = count * BLOCK_SIZE
+        started = time.monotonic()
+        print(f"Reading {count} APFS checkpoint blocks ({total / 2**20:.2f} MiB)", flush=True)
+        if getattr(self, "_range_supported", True):
+            command = f"/usr/local/bin/xr26_roleblock read-range {address} {count}"
+            result = subprocess.run(["ssh", *self.options, command], capture_output=True, timeout=60)
+            if result.returncode == 0:
+                if len(result.stdout) != total:
+                    raise RuntimeError(f"APFS range read is incomplete: {len(result.stdout)}/{total} bytes")
+                self._range_supported = True
+                _progress("Read APFS checkpoint region", total, total, started, final=True)
+                return result.stdout
+            # Old helpers reject unknown commands with usage and exit 2. A
+            # genuine disk read error must propagate instead of being hidden.
+            if result.returncode != 2 or b"usage:" not in result.stderr.lower():
+                raise RuntimeError("APFS range read failed: " + result.stderr.decode(errors="replace"))
+            self._range_supported = False
+            print("Legacy APFS helper: grouping reads over SSH; a new maintenance build enables native range reads", flush=True)
+        data = bytearray()
+        for start in range(address, address + count, 16):
+            end = min(start + 16, address + count)
+            command = (f"i={start}; while [ \"$i\" -lt {end} ]; do "
+                       "/usr/local/bin/xr26_roleblock read \"$i\" || exit $?; i=$((i+1)); done")
+            chunk = self.run_bytes(command, timeout=60)
+            if len(chunk) != (end - start) * BLOCK_SIZE:
+                raise RuntimeError("APFS grouped read is incomplete")
+            data.extend(chunk)
+            _progress("Read APFS checkpoint region", len(data), total, started, final=end == address + count)
+        return bytes(data)
 
     def _read_image_hash(self, path: str, total: int, *, local_prefix: Path | None = None) -> tuple[int, str]:
         """Read and hash bytes without depending on ls/stat/wc in the ramdisk."""

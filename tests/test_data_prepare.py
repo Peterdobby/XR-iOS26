@@ -39,8 +39,9 @@ class DataPrepareTests(unittest.TestCase):
         roles_after = {**roles_before, "XR26-Data": {"role": 0x20, "unencrypted": True}}
         with patch.object(data_prepare, "verify_identity"), patch.object(
                 data_prepare, "_layout", side_effect=[(base, {}), (complete, {})]), patch.object(
-                data_prepare, "_roles", side_effect=[roles_before, roles_after, roles_after]):
+                data_prepare, "_roles", side_effect=[roles_before, roles_after]) as roles:
             result = data_prepare.prepare(remote, 123, execute=True)
+        self.assertEqual(roles.call_count, 2)
         self.assertTrue(result["data_seeded"])
         self.assertTrue(any("newfs_apfs -A -R i" in command for command in remote.commands))
         self.assertTrue(any("--sync-tree /mnt9/private/var_template /mnt10" in command for command in remote.commands))

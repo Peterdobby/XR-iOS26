@@ -75,6 +75,14 @@ class RoleApplyTests(unittest.TestCase):
             self.assertEqual(apfs_role.inspect_block(remote.blocks[100])["role"], 0)
             self.assertEqual(apfs_role.inspect_block(remote.blocks[200])["role"], 0x40)
 
+    def test_execute_scans_once_before_and_once_after_writes(self):
+        remote = FakeRemote()
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                apfs_container.ContainerReader, "volumes", side_effect=lambda: remote.records()) as scans:
+            role_apply.apply(remote, Path(directory), 123, execute=True)
+        self.assertEqual(scans.call_count, 2)
+        self.assertEqual(remote.writes, ["XR26-Data", "Data"])
+
     def test_wrong_identity_blocks_before_write(self):
         remote = FakeRemote()
         remote.identity = "ECID_RAW:7C00000000000000 TARGET:N841"

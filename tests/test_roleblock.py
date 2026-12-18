@@ -11,6 +11,31 @@ from xr26_inspector.apfs_role import fletcher64, inspect_block
 
 @unittest.skipUnless(platform.system() == "Darwin", "native CommonCrypto host probe requires macOS")
 class RoleBlockHostTests(unittest.TestCase):
+    def test_read_range_matches_single_reads_and_rejects_invalid_ranges_without_writes(self):
+        source = pathlib.Path(__file__).resolve().parents[1] / "device/xr26_roleblock.c"
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            image = root / "container.bin"
+            executable = root / "roleblock"
+            data = b"".join(bytes([index]) * 4096 for index in range(8))
+            image.write_bytes(data)
+            subprocess.run(["clang", "-O2", "-Wall", "-Wextra", "-Werror",
+                            f'-DXR26_ROLEBLOCK_DEVICE="{image}"', str(source),
+                            "-framework", "IOKit", "-framework", "CoreFoundation", "-o", str(executable)], check=True)
+            result = subprocess.run([str(executable), "read-range", "2", "4"], capture_output=True)
+            singles = b"".join(subprocess.check_output([str(executable), "read", str(index)]) for index in range(2, 6))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, singles)
+            self.assertEqual(result.stdout, data[2 * 4096:6 * 4096])
+            for first, count in (("0", "0"), ("0", "4097"), ("-1", "1"), ("0", "-1"),
+                                 ("2251799813685247", "2")):
+                invalid = subprocess.run([str(executable), "read-range", first, count], capture_output=True)
+                self.assertEqual(invalid.returncode, 2)
+                self.assertEqual(invalid.stdout, b"")
+            short = subprocess.run([str(executable), "read-range", "7", "2"], capture_output=True)
+            self.assertNotEqual(short.returncode, 0)
+            self.assertEqual(image.read_bytes(), data)
+
     def test_hash_guarded_data_transition_on_local_fixture(self):
         source = pathlib.Path(__file__).resolve().parents[1] / "device/xr26_roleblock.c"
         with tempfile.TemporaryDirectory() as directory:

@@ -105,7 +105,6 @@ def prepare(remote, expected_ecid: int, *, execute: bool = False) -> dict:
         for mount in reversed(mounted):
             remote.run(f"/usr/local/bin/xr26_fastcopy --umount {mount}", timeout=120)
     remote.run(f"/sbin/fsck_apfs -q -y {DATA_DEVICE}", timeout=1200)
-    final = _roles(remote)
-    if (final["Data"]["role"], final["XR26-Data"]["role"], final["XR26-Data"]["unencrypted"]) != (0x40, 0x20, True):
-        raise ValueError("填充后 Data 角色状态发生变化")
+    # Copying files does not change APFS volume roles. The role-application
+    # stage locates and validates fresh superblocks again before raw writes.
     return result

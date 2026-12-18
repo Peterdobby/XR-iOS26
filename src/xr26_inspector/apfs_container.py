@@ -6,6 +6,7 @@ Unsupported object-map tree layouts fail closed.
 from __future__ import annotations
 
 import struct
+import time
 from typing import Callable
 
 from .apfs_role import BLOCK_SIZE, fletcher64, inspect_block
@@ -24,8 +25,12 @@ def _u64(data: bytes, offset: int) -> int:
 
 
 class ContainerReader:
-    def __init__(self, read_block: Callable[[int], bytes]):
+    def __init__(self, read_block: Callable[[int], bytes],
+                 read_blocks: Callable[[int, int], bytes] | None = None):
         self.read_block = read_block
+        # Existing callers pass a remote's bound read_block method. Discover
+        # its optional bulk counterpart while retaining callback compatibility.
+        self.read_blocks = read_blocks or getattr(getattr(read_block, "__self__", None), "read_blocks", None)
 
     def _block(self, address: int) -> bytes:
         if address < 0:
@@ -48,10 +53,27 @@ class ContainerReader:
         if count > 4096:
             raise ValueError("APFS checkpoint 数量异常")
         best = first
-        for address in range(base, base + count):
-            block = self._block(address)
+        started = last_progress = time.monotonic()
+        bulk = None
+        if count and self.read_blocks is not None:
+            try:
+                bulk = self.read_blocks(base, count)
+            except NotImplementedError:
+                pass
+            if bulk is not None and len(bulk) != count * BLOCK_SIZE:
+                raise ValueError("APFS checkpoint bulk read is incomplete")
+        for index, address in enumerate(range(base, base + count), 1):
+            block = bulk[(index - 1) * BLOCK_SIZE:index * BLOCK_SIZE] if bulk is not None else self._block(address)
             if self._valid_superblock(block, b"NXSB") and _u64(block, 16) > _u64(best, 16):
                 best = block
+            now = time.monotonic()
+            if now - last_progress >= 2 or index == count:
+                elapsed = max(now - started, 0.001)
+                eta = (count - index) * elapsed / index
+                print(f"\rAPFS checkpoint scan: {index * 100 / count:6.2f}% {index}/{count} blocks "
+                      f"{elapsed:.1f}s elapsed, {eta:.0f}s remaining for this scan",
+                      end="\n" if index == count else "", flush=True)
+                last_progress = now
         return best
 
     def _object_map(self, container: bytes) -> dict[int, tuple[int, int]]:

@@ -52,9 +52,10 @@ def plan_files(native_file: Path, xr26_file: Path, report_path: Path) -> dict:
     return result
 
 
-def plan_live(read_block, output_dir: Path) -> dict:
+def plan_live(read_block, output_dir: Path, *, records: list[dict] | None = None) -> dict:
     """Read current blocks, save exact backups, and compute a no-write role plan."""
-    records = ContainerReader(read_block).volumes()
+    if records is None:
+        records = ContainerReader(read_block).volumes()
     by_name = {record["name"]: record for record in records}
     if len(by_name) != len(records) or "Data" not in by_name or "XR26-Data" not in by_name:
         raise ValueError("APFS 卷名缺失或重复")

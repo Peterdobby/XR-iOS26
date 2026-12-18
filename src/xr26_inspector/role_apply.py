@@ -34,7 +34,7 @@ def apply(remote, output_dir: Path, expected_ecid: int, *, execute: bool = False
     if re.search(r"/dev/disk1s\d+", mounts):
         raise ValueError("APFS 内部卷仍已挂载，停止角色修改")
     before = ContainerReader(remote.read_block).volumes()
-    plan = plan_live(remote.read_block, output_dir)
+    plan = plan_live(remote.read_block, output_dir, records=before)
     plan["device_ecid_verified"] = True
     plan["expected_ecid"] = f"{expected_ecid:016X}"
     if plan.get("already_applied") or not execute:
@@ -63,7 +63,7 @@ def apply(remote, output_dir: Path, expected_ecid: int, *, execute: bool = False
     for record in after:
         if record["name"] in unaffected and (record["physical_block"], record["sha256"]) != unaffected[record["name"]]:
             raise ValueError(f"无关 APFS 超级块发生变化: {record['name']}")
-    final = plan_live(remote.read_block, output_dir)
+    final = plan_live(remote.read_block, output_dir, records=after)
     if not final.get("already_applied"):
         raise ValueError("Data 角色切换后未达到预期状态")
     result = {"device_write_performed": True, "device_ecid_verified": True,

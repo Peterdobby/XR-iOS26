@@ -46,6 +46,29 @@ static int read_exact(int fd, unsigned char *buffer, uint64_t block_number) {
     return pread(fd, buffer, BLOCK_SIZE, offset) == BLOCK_SIZE ? 0 : -1;
 }
 
+static int print_range(const char *first, const char *length) {
+    uint64_t start, count;
+    if (parse_block(first, &start) || parse_block(length, &count) ||
+        !count || count > 4096 || start > (uint64_t)INT64_MAX / BLOCK_SIZE - (count - 1)) return 2;
+    int fd = open(XR26_ROLEBLOCK_DEVICE, O_RDONLY);
+    if (fd < 0) { perror("open raw APFS container"); return 3; }
+    unsigned char block[BLOCK_SIZE];
+    for (uint64_t index = 0; index < count; index++) {
+        if (read_exact(fd, block, start + index)) {
+            perror("read APFS range"); close(fd); return 4;
+        }
+        size_t written = 0;
+        while (written < BLOCK_SIZE) {
+            ssize_t amount = write(STDOUT_FILENO, block + written, BLOCK_SIZE - written);
+            if (amount < 0 && errno == EINTR) continue;
+            if (amount <= 0) { perror("stdout"); close(fd); return 5; }
+            written += (size_t)amount;
+        }
+    }
+    close(fd);
+    return 0;
+}
+
 static int print_identity(void) {
     io_registry_entry_t root = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/");
     if (!root) return 20;
@@ -99,6 +122,7 @@ static int expected_hash_matches(const unsigned char *block, const char *hex) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 4 && !strcmp(argv[1], "read-range")) return print_range(argv[2], argv[3]);
     if (argc == 2 && !strcmp(argv[1], "version")) {
         puts("XR26_ROLEBLOCK_HASH_GUARD_V1");
         return 0;
@@ -106,7 +130,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "identity")) return print_identity();
     if ((argc != 3 && argc != 7) ||
         (strcmp(argv[1], "read") && strcmp(argv[1], "set"))) {
-        fprintf(stderr, "usage: %s read block | set block verified-name old-role new-role before-sha256\n", argv[0]);
+        fprintf(stderr, "usage: %s read block | read-range first count | set block verified-name old-role new-role before-sha256\n", argv[0]);
         return 2;
     }
     uint64_t block_number;
