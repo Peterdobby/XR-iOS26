@@ -5,7 +5,7 @@ import subprocess
 import zipfile
 from pathlib import Path
 
-from . import apfs_role, asset_repair, asset_stage, boot, boot_candidate, boot_lineage, boot_overlays, boot_transport, bootchain_build, components_build, data_prepare, device_check, device_fixes, disk_ssh, image_extract, image_mount, maintenance_candidate, preboot_prepare, ramdisk_deploy, role_apply, role_helper_build, role_plan, runtime_build, service_repair, source_boot, system_deploy, system_plan, ticket_fetch, ticketed_candidate, trustcache, userland_repair, volume_check, workflow
+from . import apfs_role, asset_repair, asset_stage, boot, boot_candidate, boot_lineage, boot_overlays, boot_transport, bootchain_build, components_build, data_prepare, device_check, device_fixes, disk_ssh, image_extract, image_mount, keybagd_repair, maintenance_candidate, preboot_prepare, ramdisk_deploy, role_apply, role_helper_build, role_plan, runtime_build, service_repair, source_boot, system_deploy, system_plan, ticket_fetch, ticketed_candidate, trustcache, userland_repair, volume_check, workflow
 from .config import CONFIG, HOME, TARGETS, firmware_folder, load, save, settings
 from .env_check import check
 from .env_check import _which
@@ -61,6 +61,7 @@ ADVANCED_MENU = """
   36 Repair Userland · Add migration marker and disk SSH on installed XR26
   37 Repair Services · Reconcile archived camera/Face ID launchd choices
   38 Repair Assets · Add missing A12 Metal bundles and XR touch timing data
+  39 Repair Keybagd · Apply reviewed SEP-less early-init compatibility patch
   0  Back to main menu
 """
 
@@ -260,7 +261,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "make-custom", "flash", "resume", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit", "plan-data-role", "build-role-helper", "maintenance-candidate", "finalize-maintenance", "boot-maintenance-candidate", "boot-disk-candidate", "apply-data-role", "prepare-data", "prepare-preboot", "audit-boot-lineage", "stage-device-fixes", "stage-boot-overlays", "fetch-ticket", "stage-boot-source", "repair-userland", "repair-services", "repair-assets"],
+        choices=["menu", "make-custom", "flash", "resume", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit", "plan-data-role", "build-role-helper", "maintenance-candidate", "finalize-maintenance", "boot-maintenance-candidate", "boot-disk-candidate", "apply-data-role", "prepare-data", "prepare-preboot", "audit-boot-lineage", "stage-device-fixes", "stage-boot-overlays", "fetch-ticket", "stage-boot-source", "repair-userland", "repair-services", "repair-assets", "repair-keybagd"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="Directory containing the three official IPSWs")
     parser.add_argument("--existing-bundle", type=Path, help="Existing boot bundle for adopt or legacy commands")
@@ -309,7 +310,7 @@ def main(argv=None):
     actions = {
         "m": "make-custom", "f": "flash", "r": "resume",
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes", "21": "apfs-role-audit", "22": "plan-data-role", "23": "build-role-helper", "24": "maintenance-candidate", "25": "finalize-maintenance", "26": "boot-maintenance-candidate", "27": "boot-disk-candidate", "28": "apply-data-role", "29": "prepare-data", "30": "prepare-preboot", "31": "audit-boot-lineage", "32": "stage-device-fixes", "33": "stage-boot-overlays", "34": "fetch-ticket", "35": "stage-boot-source", "36": "repair-userland", "37": "repair-services", "38": "repair-assets",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes", "21": "apfs-role-audit", "22": "plan-data-role", "23": "build-role-helper", "24": "maintenance-candidate", "25": "finalize-maintenance", "26": "boot-maintenance-candidate", "27": "boot-disk-candidate", "28": "apply-data-role", "29": "prepare-data", "30": "prepare-preboot", "31": "audit-boot-lineage", "32": "stage-device-fixes", "33": "stage-boot-overlays", "34": "fetch-ticket", "35": "stage-boot-source", "36": "repair-userland", "37": "repair-services", "38": "repair-assets", "39": "repair-keybagd",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -751,6 +752,21 @@ def main(argv=None):
                 else:
                     print(f"Asset repair plan: {result['gpu_new_count']} GPU files, "
                           f"{len(result['timing_files'])} timing profiles; no device writes")
+            elif action == "repair-keybagd":
+                cfg = settings(CONFIG)
+                if not cfg:
+                    raise ValueError("Configure the three official IPSWs and local workspace first")
+                key = ssh_private_key_path(cfg, args.ssh_key)
+                do_exec = args.execute or (menu and ask_yes(
+                    "Apply the reviewed keybagd early-init patch to the installed XR26 system?"))
+                result = keybagd_repair.repair(cfg, key,
+                    args.ipsw_tool or Path(_which("ipsw")),
+                    args.img4_tool or Path(_which("img4")), execute=do_exec)
+                if do_exec:
+                    print("Keybagd repair finished with a verified stock backup. Re-enter pwned DFU "
+                          "and boot-disk-candidate --execute --fetch-ticket --capture-serial.")
+                else:
+                    print(f"Keybagd repair plan: {result}")
             elif action == "audit-boot-lineage":
                 cfg = settings(CONFIG)
                 source_bundle = args.existing_bundle or boot.resolve_boot_script(cfg).parent

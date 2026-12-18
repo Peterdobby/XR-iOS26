@@ -177,7 +177,8 @@ def stage(remote, expected_ecid: int, ssh_key: Path, payloads: dict[str, Path], 
 
 
 def refresh_existing_disk_candidate(root: Path, ipsw_tool: Path, img4_tool: Path,
-                                    *, archive: Path | None = None) -> dict:
+                                    *, archive: Path | None = None,
+                                    additional_binaries: dict[str, Path] | None = None) -> dict:
     """Refresh only the disk TC and raw bundle; a fresh ticket is then required."""
     from . import bootchain_build, workflow
 
@@ -191,7 +192,14 @@ def refresh_existing_disk_candidate(root: Path, ipsw_tool: Path, img4_tool: Path
     if old.get("boot_mode") != "disk" or old.get("input_ipsw_sha256") is None:
         raise ValueError("Existing source bundle is not a recorded XR disk source")
     binaries = extract_payload(archive or default_payload(), root / "source-disk-ssh")
-    if not missing_cdhashes(source / "RestoreTrustCache.bin", binaries):
+    extras = additional_binaries or {}
+    for name, path in extras.items():
+        if not path.is_file() or path.is_symlink():
+            raise FileNotFoundError(f"Additional signed disk binary is missing: {name}: {path}")
+        subprocess.run(["codesign", "--verify", "--strict", str(path)], check=True,
+                       capture_output=True)
+    trusted = {**binaries, **extras}
+    if not missing_cdhashes(source / "RestoreTrustCache.bin", trusted):
         for name in ("RestoreTrustCache.bin", "RestoreTrustCache.im4p"):
             destination = root / "source-disk-tc" / name
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -211,12 +219,12 @@ def refresh_existing_disk_candidate(root: Path, ipsw_tool: Path, img4_tool: Path
     for path in (*tc_inputs, ipsw_tool, img4_tool):
         if not path.is_file():
             raise FileNotFoundError(path)
-    signed = {**workflow.overlay_inputs(root), **workflow.built_inputs(root), **binaries}
+    signed = {**workflow.overlay_inputs(root), **workflow.built_inputs(root), **trusted}
     with tempfile.TemporaryDirectory(dir=root) as directory:
         temporary = Path(directory) / "RestoreTrustCache.bin"
         details = bootchain_build._merge_v2(tc_inputs, signed, temporary, ipsw_tool, img4_tool)
-        if missing_cdhashes(temporary, binaries):
-            raise ValueError("Refreshed disk TrustCache lacks SSH CDHashes")
+        if missing_cdhashes(temporary, trusted):
+            raise ValueError("Refreshed disk TrustCache lacks signed disk binaries")
         replacement = Path(directory) / "replacement"
         replacement.mkdir()
         for name in old["files"]:

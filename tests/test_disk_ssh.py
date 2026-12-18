@@ -207,6 +207,25 @@ class DiskSSHTests(unittest.TestCase):
                 self.root / "ipsw", self.root / "img4")
         self.assertTrue(reused["reused"])
 
+        extra = self.root / "keybagd.patched"
+        extra.write_bytes(b"signed keybagd fixture")
+        def merge_with_keybagd(_sources, signed, output, *_):
+            self.assertEqual(signed["keybagd.patched"], extra)
+            output.write_bytes(b"newer tc")
+            output.with_suffix(".im4p").write_bytes(b"newer im4p")
+            return {"entries": 125}
+        with patch.object(disk_ssh, "extract_payload", return_value=fake_payloads), patch.object(
+                disk_ssh.subprocess, "run"), patch.object(
+                bootchain_build, "_merge_v2", side_effect=merge_with_keybagd), patch(
+                "xr26_inspector.workflow.built_inputs", return_value={}), patch(
+                "xr26_inspector.workflow.overlay_inputs", return_value={}), patch.object(
+                disk_ssh, "missing_cdhashes", side_effect=lambda path, _: [] if path.read_bytes() == b"newer tc" else ["keybagd.patched"]):
+            updated = disk_ssh.refresh_existing_disk_candidate(self.root,
+                self.root / "ipsw", self.root / "img4",
+                additional_binaries={"keybagd.patched": extra})
+        self.assertFalse(updated["reused"])
+        self.assertEqual((raw / "RestoreTrustCache.bin").read_bytes(), b"newer tc")
+
     def test_failed_refresh_keeps_original_raw_bundle_valid(self):
         raw = self.root / "source-disk-bundle"
         raw.mkdir()
