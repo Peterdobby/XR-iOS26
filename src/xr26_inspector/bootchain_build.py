@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from . import device_tree_build, iboot_build, kernel_build, ramdisk_build
-from .boot import validate_bundle
+from .boot import MUTABLE_BUNDLE_REPORTS, validate_bundle
 from .config import load, save
 from .source_boot import digest
 from .ticket_meta import inspect_ticket
@@ -46,7 +46,7 @@ MAINTENANCE_TICKET_SEQUENCE = tuple(name for name, _, _ in MAINTENANCE_CONTAINER
 def _records(folder: Path) -> dict:
     return {path.name: {"bytes": path.stat().st_size, "sha256": digest(path)}
             for path in sorted(folder.iterdir()) if path.is_file() and path.name not in
-            {"readback.json", "candidate.json", "boot.sh"}}
+            {"readback.json", "candidate.json", "boot.sh"} | MUTABLE_BUNDLE_REPORTS}
 
 
 def _write_bundle(folder: Path, label: str, metadata: dict) -> dict:
@@ -229,7 +229,7 @@ def finalize_source_bundle(source_dir: Path, output_dir: Path, ticket: Path, img
     containers = DISK_CONTAINERS if role == "disk" else MAINTENANCE_CONTAINERS
     output_dir.mkdir(parents=True, exist_ok=True)
     for path in source_dir.iterdir():
-        if path.is_file() and path.name not in {"readback.json", "candidate.json", "boot.sh"}:
+        if path.is_file() and path.name not in {"readback.json", "candidate.json", "boot.sh"} | MUTABLE_BUNDLE_REPORTS:
             _copy(path, output_dir)
     target = output_dir / "ticketed"
     target.mkdir(parents=True, exist_ok=True)

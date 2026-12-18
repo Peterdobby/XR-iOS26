@@ -6,9 +6,11 @@ import hashlib
 import subprocess
 from pathlib import Path
 
+MUTABLE_BUNDLE_REPORTS = frozenset({"transport-result.json"})
+
 
 def validate_bundle(bundle_dir: Path) -> Path:
-    """Check the boot script and every file declared by the bundle readback."""
+    """Check the boot script and immutable payloads declared by the bundle readback."""
     bundle_dir = bundle_dir.expanduser().resolve()
     boot_sh = bundle_dir / "boot.sh"
     if not boot_sh.is_file():
@@ -22,6 +24,11 @@ def validate_bundle(bundle_dir: Path) -> Path:
     files = meta.get("files")
     if not isinstance(files, dict) or not files:
         raise ValueError("启动包 readback.json 缺少文件清单")
+    # Old builders accidentally included the report written after every boot.
+    # It is not a boot input and may change or be absent without rebuilding.
+    files = {name: record for name, record in files.items() if name not in MUTABLE_BUNDLE_REPORTS}
+    if not files:
+        raise ValueError("启动包 readback.json 缺少载荷文件清单")
     for name, record in files.items():
         relative = Path(name)
         if not name or relative.is_absolute() or ".." in relative.parts or len(relative.parts) != 1:

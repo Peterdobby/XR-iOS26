@@ -37,6 +37,8 @@ For temporary APFS images, the host ejects the backing disk from the start of `h
 
 Preboot preparation mounts AppOS read-only at the ramdisk's existing `/mnt1` directory. It checks that this directory exists and that its mountpoints are free before mounting any writable volume. It does not create `/tmp/xr26_app` on the read-only ramdisk root. An occupied mountpoint is reported without dismounting its current device. Completed Data and Preboot markers are reused by SSH resume.
 
+`transport-result.json` is a mutable record of a boot attempt, not firmware payload. Repackaging excludes it from payload manifests, and validation ignores that exact entry in older manifests. Existing candidates do not need rebuilding when this report changes or is absent; raw boot images and signed containers retain their payload checks.
+
 For `--fetch-ticket`, put the target XR in usbliter8 pwned DFU first. `make-custom` can also use `--ticket /path/to/current.im4m`. Without a current ticket it builds raw inputs, then `flash` stops before any device write.
 The maintenance Dropbear build accepts RSA keys. The CLI reuses a compatible local RSA key or generates one in its private application directory; an explicit `--ssh-key` must point to an unencrypted RSA key.
 

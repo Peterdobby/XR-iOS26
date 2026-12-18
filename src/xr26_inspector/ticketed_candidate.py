@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .boot import validate_bundle
+from .boot import MUTABLE_BUNDLE_REPORTS, validate_bundle
 from .boot_candidate import _sha256
 from .config import load, save
 from .ticket_meta import inspect_ticket
@@ -41,6 +41,8 @@ def finalize_with_ticket(source_bundle: Path, candidate_dir: Path, ticket: Path,
     if candidate.get("boot_package_created") is not False or candidate.get("offline_payload_verified") is not True:
         raise ValueError("启动候选报告无效")
     for name, record in candidate.get("files", {}).items():
+        if name in MUTABLE_BUNDLE_REPORTS:
+            continue
         path = candidate_dir / name
         if not path.is_file() or path.stat().st_size != record["bytes"] or _sha256(path) != record["sha256"]:
             raise ValueError(f"启动候选载荷损坏: {name}")

@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .boot import MUTABLE_BUNDLE_REPORTS
 from .config import load, save
 
 MAINTENANCE_SEQUENCE = (
@@ -61,6 +62,8 @@ def _validate(candidate: Path, sequence: tuple[tuple[str, str], ...], *, hash_pa
     if signed.get("boot_profile") != "surreal-a12":
         raise ValueError("不支持的维护引导配置")
     for name, record in draft.get("files", {}).items():
+        if name in MUTABLE_BUNDLE_REPORTS:
+            continue
         path = candidate / name
         if not path.is_file() or path.stat().st_size != record.get("bytes") or (hash_payloads and _digest(path) != record.get("sha256")):
             raise ValueError(f"维护候选载荷损坏: {name}")
