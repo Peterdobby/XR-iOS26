@@ -419,6 +419,57 @@ class InspectorTests(unittest.TestCase):
             report = fw.audit(self.config, self.log, full=True, prepared=True)
         self.assertEqual(set(report), set(TARGETS))
 
+    def test_prepared_firmware_survives_remount_without_hashing_or_reopening(self):
+        original = fw.audit(self.config, self.log, full=True)
+        root = Path(self.config["workspace"]) / "xr26-inspector"
+        for item in original.values():
+            item["fingerprint"][1] += 1  # st_dev changes after the host reboots.
+        (root / "verified.json").write_text(json.dumps(original))
+        with patch.object(fw, "inventory", side_effect=AssertionError("No IPSW reopen")), patch.object(
+                fw, "digest", side_effect=AssertionError("No full hash")):
+            result = fw.audit(self.config, self.log, full=True, prepared=True)
+        self.assertEqual(result, original)
+
+    def test_full_verification_cache_survives_device_number_change(self):
+        fw.audit(self.config, self.log, full=True)
+        root = Path(self.config["workspace"]) / "xr26-inspector"
+        cache = json.loads((root / "checkpoint.json").read_text())
+        for item in cache.values():
+            item["fingerprint"][1] += 1
+        (root / "checkpoint.json").write_text(json.dumps(cache))
+        with patch.object(fw, "digest", side_effect=AssertionError("No repeat hash")), patch.object(
+                zipfile.ZipFile, "testzip", side_effect=AssertionError("No repeat CRC")):
+            result = fw.audit(self.config, self.log, full=True)
+        self.assertTrue(all(item["crc_ok"] for item in result.values()))
+
+    def test_prepared_firmware_uses_path_and_size_when_file_metadata_changes(self):
+        report = fw.audit(self.config, self.log, full=True)
+        root = Path(self.config["workspace"]) / "xr26-inspector"
+        for item in report.values():
+            for index in (1, 2, 4, 5):
+                item["fingerprint"][index] += 1
+        (root / "verified.json").write_text(json.dumps(report))
+        with patch.object(fw, "inventory", side_effect=AssertionError("No IPSW reopen")), patch.object(
+                fw, "digest", side_effect=AssertionError("No full hash")):
+            self.assertEqual(fw.audit(self.config, self.log, full=True, prepared=True), report)
+        original_path = Path(self.config["xr"])
+        original_path.write_bytes(original_path.read_bytes() + b"changed-size")
+        with self.assertRaisesRegex(ValueError, "path/size"):
+            fw.audit(self.config, self.log, full=True, prepared=True)
+
+    def test_full_verification_cache_rechecks_a_changed_timestamp(self):
+        fw.audit(self.config, self.log, full=True)
+        root = Path(self.config["workspace"]) / "xr26-inspector"
+        cache = json.loads((root / "checkpoint.json").read_text())
+        cache["xr"]["fingerprint"][4] += 1
+        (root / "checkpoint.json").write_text(json.dumps(cache))
+        with patch.object(fw, "digest", wraps=fw.digest) as digest, patch.object(
+                zipfile.ZipFile, "testzip", return_value=None) as crc:
+            fw.audit(self.config, self.log, full=True)
+        self.assertEqual(digest.call_count, 1)
+        digest.assert_called_once_with(Path(self.config["xr"]))
+        self.assertEqual(crc.call_count, 1)
+
     def test_read_only_volume_layout_parser(self):
         names = ["System", "Data", "xART", "Baseband Data", "Hardware", "Preboot", "Update", "User"]
         text = "\n".join(f"/dev/disk1s{index}:{name}" for index, name in enumerate(names, 1))

@@ -3,7 +3,7 @@ import plistlib
 import zipfile
 from pathlib import Path
 
-from .checkpoints import fingerprint
+from .checkpoints import fingerprint, matches_fingerprint
 from .config import TARGETS, load, save
 
 
@@ -63,9 +63,10 @@ def audit(config: dict, log, *, full=False, force=False, prepared=False):
         for key in TARGETS:
             stamp = fingerprint(Path(config[key]))
             old = report.get(key, {})
-            if (old.get("fingerprint", [])[:4] != stamp[:4]
+            if (not matches_fingerprint(old.get("fingerprint"), stamp, prepared=True)
                     or old.get("crc_ok") is not True or not old.get("sha256")):
-                raise ValueError(f"Saved firmware record does not match {key}; prepare the changed IPSW first")
+                raise ValueError(f"Saved firmware path/size or completed verification does not match {key}: "
+                                 f"{config[key]}; prepare the changed IPSW first")
         return report
     report = {}
     for key in TARGETS:
@@ -78,7 +79,7 @@ def audit(config: dict, log, *, full=False, force=False, prepared=False):
         log.info("%s  %s (%s)  %d entries", path.name, item["version"], item["build"],
                  len(item["entries"]))
         old = cache.get(key)
-        if not isinstance(old, dict) or old.get("fingerprint") != stamp:
+        if not isinstance(old, dict) or not matches_fingerprint(old.get("fingerprint"), stamp):
             old = {}
         if full:
             if old.get("crc_ok") is True and isinstance(old.get("sha256"), str) and len(old["sha256"]) == 64:
