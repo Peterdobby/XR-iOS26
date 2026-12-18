@@ -57,6 +57,43 @@ class DataPrepareTests(unittest.TestCase):
         self.assertFalse(result["device_write_performed"])
         self.assertFalse(any("newfs" in command for command in remote.commands))
 
+    def test_existing_complete_data_is_reused_without_format_or_copy(self):
+        remote = FakeRemote()
+        remote.marker = json.dumps({"source_sha384": "a" * 96, "state": "complete"})
+        original_marker = remote.marker
+        volumes = {**system_deploy.EXPECTED_DEVICES, "Data": "/dev/disk1s2",
+                   "XR26-Data": "/dev/disk1s12"}
+        roles = {"Data": {"role": 0x40, "unencrypted": False},
+                 "XR26-Data": {"role": 0x20, "unencrypted": True}}
+        with patch.object(data_prepare, "verify_identity"), patch.object(
+                data_prepare, "_layout", return_value=(volumes, {})), patch.object(
+                data_prepare, "_roles", return_value=roles) as read_roles:
+            result = data_prepare.prepare(remote, 123, execute=True)
+        self.assertTrue(result["reused"])
+        self.assertTrue(result["data_seeded"])
+        self.assertFalse(result["device_write_performed"])
+        self.assertEqual(remote.marker, original_marker)
+        read_roles.assert_called_once_with(remote)
+        self.assertFalse(any("newfs_apfs" in command or "--sync-tree" in command
+                             for command in remote.commands))
+
+    def test_existing_complete_data_with_different_source_hash_stops_without_format_or_copy(self):
+        remote = FakeRemote()
+        remote.marker = json.dumps({"source_sha384": "b" * 96, "state": "complete"})
+        original_marker = remote.marker
+        volumes = {**system_deploy.EXPECTED_DEVICES, "Data": "/dev/disk1s2",
+                   "XR26-Data": "/dev/disk1s12"}
+        roles = {"Data": {"role": 0x40, "unencrypted": False},
+                 "XR26-Data": {"role": 0x20, "unencrypted": True}}
+        with patch.object(data_prepare, "verify_identity"), patch.object(
+                data_prepare, "_layout", return_value=(volumes, {})), patch.object(
+                data_prepare, "_roles", return_value=roles):
+            with self.assertRaisesRegex(ValueError, "不匹配的断点标记"):
+                data_prepare.prepare(remote, 123, execute=True)
+        self.assertEqual(remote.marker, original_marker)
+        self.assertFalse(any("newfs_apfs" in command or "--sync-tree" in command
+                             for command in remote.commands))
+
     def test_missing_system_marker_blocks_before_creating_volume(self):
         remote = FakeRemote()
         remote.system_marker = ""

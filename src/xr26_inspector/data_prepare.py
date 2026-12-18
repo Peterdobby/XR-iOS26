@@ -84,6 +84,7 @@ def prepare(remote, expected_ecid: int, *, execute: bool = False) -> dict:
             if observed == desired:
                 result.update(device_write_performed=created, data_seeded=True, reused=True)
                 skip_copy = True
+                print("Resume: XR26-Data is already complete; skipping initialization copy", flush=True)
             elif observed != {**desired, "state": "in_progress"}:
                 raise ValueError("XR26-Data 存在不匹配的断点标记")
         elif not created:
