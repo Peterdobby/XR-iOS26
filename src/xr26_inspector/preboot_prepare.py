@@ -5,13 +5,13 @@ import json
 import re
 
 from .role_apply import verify_identity
-from .system_deploy import EXPECTED_DEVICES, _layout
+from .system_deploy import EXPECTED_DEVICES, _layout, parse_mounts
 
 PREBOOT_DEVICE = "/dev/disk1s6"
 PREBOOT_MOUNT = "/mnt11"
 SYSTEM_MOUNT = "/mnt9"
 SYSOS_MOUNT = "/mnt10"
-APPOS_MOUNT = "/tmp/xr26_app"
+APPOS_MOUNT = "/mnt1"
 
 
 def _marker(remote, mount: str, volume: str) -> dict:
@@ -60,9 +60,15 @@ def prepare(remote, expected_ecid: int, *, execute: bool = False) -> dict:
               "device_ecid_verified": True, "device_write_performed": False}
     if not execute:
         return result
-    if re.search(r"/dev/disk1s\d+", remote.run("/sbin/mount")):
+    current_mounts = remote.run("/sbin/mount")
+    if re.search(r"/dev/disk1s\d+", current_mounts):
         raise ValueError("内部 APFS 卷仍已挂载")
-    remote.run(f"/bin/mkdir -p {APPOS_MOUNT}")
+    targets = {APPOS_MOUNT, SYSTEM_MOUNT, SYSOS_MOUNT, PREBOOT_MOUNT}
+    for source, target, _ in parse_mounts(current_mounts):
+        if target in targets:
+            raise ValueError(f"Maintenance mountpoint {target} is occupied by {source}")
+    # The ramdisk root is read-only. Reuse a pre-existing mount directory.
+    remote.run(f"[ -d {APPOS_MOUNT} ]")
     mounts = []
     try:
         for device, mount, readonly in (

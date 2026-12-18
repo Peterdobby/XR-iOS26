@@ -35,6 +35,8 @@ After upload, tree copying runs locally on the XR. The host displays the helper'
 
 For temporary APFS images, the host ejects the backing disk from the start of `hdik` output, rather than the parent of its final synthesized APFS volume. Unmounting the filesystem alone does not release a backing DMG on the staging volume; see the [hdik manual](https://keith.github.io/xcode-man-pages/hdik.8.html). Eject errors are only accepted if that backing device has actually disappeared. Completed volume markers survive an unmount failure and are reused after returning to maintenance; `R` requires a live maintenance USB SSH connection, so a device already booted into iOS 18 must boot the maintenance environment again first. This host fix does not require rebuilding the maintenance ramdisk.
 
+Preboot preparation mounts AppOS read-only at the ramdisk's existing `/mnt1` directory. It checks that this directory exists and that its mountpoints are free before mounting any writable volume. It does not create `/tmp/xr26_app` on the read-only ramdisk root. An occupied mountpoint is reported without dismounting its current device. Completed Data and Preboot markers are reused by SSH resume.
+
 For `--fetch-ticket`, put the target XR in usbliter8 pwned DFU first. `make-custom` can also use `--ticket /path/to/current.im4m`. Without a current ticket it builds raw inputs, then `flash` stops before any device write.
 The maintenance Dropbear build accepts RSA keys. The CLI reuses a compatible local RSA key or generates one in its private application directory; an explicit `--ssh-key` must point to an unencrypted RSA key.
 
