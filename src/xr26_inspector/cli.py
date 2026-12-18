@@ -5,7 +5,7 @@ import subprocess
 import zipfile
 from pathlib import Path
 
-from . import apfs_role, asset_stage, boot, boot_candidate, boot_lineage, boot_overlays, boot_transport, bootchain_build, components_build, data_prepare, device_check, device_fixes, image_extract, image_mount, maintenance_candidate, preboot_prepare, ramdisk_deploy, role_apply, role_helper_build, role_plan, runtime_build, source_boot, system_deploy, system_plan, ticket_fetch, ticketed_candidate, trustcache, volume_check, workflow
+from . import apfs_role, asset_repair, asset_stage, boot, boot_candidate, boot_lineage, boot_overlays, boot_transport, bootchain_build, components_build, data_prepare, device_check, device_fixes, disk_ssh, image_extract, image_mount, maintenance_candidate, preboot_prepare, ramdisk_deploy, role_apply, role_helper_build, role_plan, runtime_build, service_repair, source_boot, system_deploy, system_plan, ticket_fetch, ticketed_candidate, trustcache, userland_repair, volume_check, workflow
 from .config import CONFIG, HOME, TARGETS, firmware_folder, load, save, settings
 from .env_check import check
 from .env_check import _which
@@ -58,6 +58,9 @@ ADVANCED_MENU = """
   33 Stage Boot Overlays · Install early boot and wireless files
   34 Fetch Ticket · Request a ticket for the current DFU nonce
   35 Stock Boot Inputs · Extract stock components from three IPSWs
+  36 Repair Userland · Add migration marker and disk SSH on installed XR26
+  37 Repair Services · Reconcile archived camera/Face ID launchd choices
+  38 Repair Assets · Add missing A12 Metal bundles and XR touch timing data
   0  Back to main menu
 """
 
@@ -257,7 +260,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
         "action", nargs="?", default="menu",
-        choices=["menu", "make-custom", "flash", "resume", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit", "plan-data-role", "build-role-helper", "maintenance-candidate", "finalize-maintenance", "boot-maintenance-candidate", "boot-disk-candidate", "apply-data-role", "prepare-data", "prepare-preboot", "audit-boot-lineage", "stage-device-fixes", "stage-boot-overlays", "fetch-ticket", "stage-boot-source"],
+        choices=["menu", "make-custom", "flash", "resume", "env", "configure", "prepare", "ramdisk", "install", "boot", "adopt", "verify", "full", "build-runtime", "stage-assets", "device", "trustcache", "build-components", "extract-image", "prepare-offline", "boot-candidate", "finalize-candidate", "system-plan", "volume-check", "populate-volumes", "apfs-role-audit", "plan-data-role", "build-role-helper", "maintenance-candidate", "finalize-maintenance", "boot-maintenance-candidate", "boot-disk-candidate", "apply-data-role", "prepare-data", "prepare-preboot", "audit-boot-lineage", "stage-device-fixes", "stage-boot-overlays", "fetch-ticket", "stage-boot-source", "repair-userland", "repair-services", "repair-assets"],
     )
     parser.add_argument("--firmware-dir", "--source", dest="source", type=Path, help="Directory containing the three official IPSWs")
     parser.add_argument("--existing-bundle", type=Path, help="Existing boot bundle for adopt or legacy commands")
@@ -306,7 +309,7 @@ def main(argv=None):
     actions = {
         "m": "make-custom", "f": "flash", "r": "resume",
         "1": "env", "2": "configure", "3": "prepare", "4": "ramdisk",
-        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes", "21": "apfs-role-audit", "22": "plan-data-role", "23": "build-role-helper", "24": "maintenance-candidate", "25": "finalize-maintenance", "26": "boot-maintenance-candidate", "27": "boot-disk-candidate", "28": "apply-data-role", "29": "prepare-data", "30": "prepare-preboot", "31": "audit-boot-lineage", "32": "stage-device-fixes", "33": "stage-boot-overlays", "34": "fetch-ticket", "35": "stage-boot-source",
+        "5": "install", "6": "boot", "7": "adopt", "8": "verify", "9": "build-runtime", "10": "stage-assets", "11": "device", "12": "trustcache", "13": "build-components", "14": "extract-image", "15": "prepare-offline", "16": "boot-candidate", "17": "finalize-candidate", "18": "system-plan", "19": "volume-check", "20": "populate-volumes", "21": "apfs-role-audit", "22": "plan-data-role", "23": "build-role-helper", "24": "maintenance-candidate", "25": "finalize-maintenance", "26": "boot-maintenance-candidate", "27": "boot-disk-candidate", "28": "apply-data-role", "29": "prepare-data", "30": "prepare-preboot", "31": "audit-boot-lineage", "32": "stage-device-fixes", "33": "stage-boot-overlays", "34": "fetch-ticket", "35": "stage-boot-source", "36": "repair-userland", "37": "repair-services", "38": "repair-assets",
     }
     log = logging.getLogger("xr26")
     while True:
@@ -663,6 +666,15 @@ def main(argv=None):
                     _reticket_boot_candidate(cfg, candidate, role, irecovery=irecovery,
                         tsschecker=args.tsschecker or Path(_which("tsschecker")),
                         img4=args.img4_tool or Path(_which("img4")))
+                if do_exec and role == "disk":
+                    raw = root / "source-disk-bundle"
+                    source_tc = raw / "RestoreTrustCache.bin"
+                    candidate_tc = candidate / "RestoreTrustCache.bin"
+                    lineage = load(candidate / "candidate.json").get("source_bundle")
+                    if (lineage == str(raw.resolve()) and source_tc.is_file() and candidate_tc.is_file()
+                            and sha256(source_tc) != sha256(candidate_tc)):
+                        raise ValueError("Disk candidate TrustCache is older than its raw source; "
+                                         "use --fetch-ticket before booting")
                 transport = boot_transport.boot_maintenance if role == "maintenance" else boot_transport.boot_disk
                 result = transport(candidate, args.loader or Path(_which("usbliter8ctl")),
                     irecovery, execute=do_exec,
@@ -700,6 +712,45 @@ def main(argv=None):
                     result = preboot_prepare.prepare(remote, proof["target"]["ECID"], execute=do_exec)
                 save(root / "preboot-prepare-result.json", result)
                 print(f"Preboot {'prepared' if result.get('preboot_ready') else 'read-only check complete'}. Report saved in the workspace.")
+            elif action == "repair-userland":
+                cfg = settings(CONFIG)
+                if not cfg:
+                    raise ValueError("Run make-custom with the three official IPSWs first")
+                key = ssh_private_key_path(cfg, args.ssh_key)
+                do_exec = args.execute or (menu and ask_yes(
+                    "Repair the installed XR26 Data migration marker and disk SSH over maintenance USB?"))
+                result = userland_repair.repair(cfg, key,
+                    args.ipsw_tool or Path(_which("ipsw")),
+                    args.img4_tool or Path(_which("img4")), execute=do_exec)
+                if do_exec:
+                    print("Userland repair finished. Re-enter pwned DFU and use boot-disk-candidate "
+                          "--execute --fetch-ticket --capture-serial with the refreshed TrustCache.")
+                else:
+                    print(f"Userland repair plan: {result}")
+            elif action == "repair-services":
+                cfg = settings(CONFIG)
+                if not cfg:
+                    raise ValueError("Configure the installed XR26 workspace first")
+                key = ssh_private_key_path(cfg, args.ssh_key)
+                do_exec = args.execute or (menu and ask_yes(
+                    "Apply the reviewed V56 camera/Face ID launchd service choices to XR26-Data?"))
+                result = service_repair.repair(cfg, key, execute=do_exec)
+                changed = [name for name, record in result["files"].items() if record["changed"]]
+                print(f"Launchd service state {'updated' if do_exec else 'reviewed'}: {changed or 'already matches'}")
+            elif action == "repair-assets":
+                cfg = settings(CONFIG)
+                if not cfg:
+                    raise ValueError("Configure the three official IPSWs and local workspace first")
+                key = ssh_private_key_path(cfg, args.ssh_key)
+                do_exec = args.execute or (menu and ask_yes(
+                    "Install only the missing A12 GPU bundle and XR touch timing data?"))
+                result = asset_repair.repair(cfg, key, execute=do_exec)
+                if do_exec:
+                    print(f"Asset repair finished: {len(result['gpu']['files_written'])} GPU files and "
+                          f"{len(result['timing']['files_written'])} timing profiles written.")
+                else:
+                    print(f"Asset repair plan: {result['gpu_new_count']} GPU files, "
+                          f"{len(result['timing_files'])} timing profiles; no device writes")
             elif action == "audit-boot-lineage":
                 cfg = settings(CONFIG)
                 source_bundle = args.existing_bundle or boot.resolve_boot_script(cfg).parent
@@ -724,10 +775,14 @@ def main(argv=None):
                 missing = trustcache.missing_cdhashes(root / "boot-candidate-v59/RestoreTrustCache.bin", overlays)
                 if missing:
                     raise ValueError(f"Boot TrustCache lacks early boot files: {missing}")
+                ssh_payloads = disk_ssh.extract_payload(disk_ssh.default_payload(), root / "source-disk-ssh")
+                disk_ssh._validated_payloads(ssh_payloads, root / "boot-candidate-v59/RestoreTrustCache.bin")
                 key = ssh_private_key_path(cfg, args.ssh_key)
                 do_exec = args.execute or (menu and ask_yes("Install early boot overlays and XR wireless firmware?"))
                 with system_deploy.USBRemote(key) as remote:
-                    result = boot_overlays.stage(remote, proof["target"]["ECID"], overlays, execute=do_exec)
+                    result = boot_overlays.stage(remote, proof["target"]["ECID"], overlays, execute=do_exec,
+                        disk_ssh_payloads=ssh_payloads, ssh_key=key,
+                        trustcache_bin=root / "boot-candidate-v59/RestoreTrustCache.bin")
                 save(root / "boot-overlays-result.json", result)
                 print(f"Early boot files {'written and read back' if result['device_write_performed'] else 'checked read-only'}.")
             elif action == "adopt":

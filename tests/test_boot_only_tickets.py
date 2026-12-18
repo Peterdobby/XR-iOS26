@@ -155,3 +155,16 @@ class BootOnlyTicketTests(unittest.TestCase):
         self.assertEqual(result, 1)
         self.assertEqual(order, ["fetch", "package"])
         mocks["maintenance"].assert_not_called()
+
+    def test_disk_boot_rejects_source_candidate_trustcache_mismatch(self):
+        source = self.workspace / "source-disk-bundle"
+        source.mkdir()
+        (source / "RestoreTrustCache.bin").write_bytes(b"refreshed trust cache")
+        candidate = self.candidate("disk")
+        candidate.mkdir()
+        (candidate / "RestoreTrustCache.bin").write_bytes(b"old trust cache")
+        save(candidate / "candidate.json", {"source_bundle": str(source.resolve())})
+        result, order, mocks = self.run_cli("disk", ["--execute"])
+        self.assertEqual(result, 1)
+        self.assertEqual(order, [])
+        mocks["disk"].assert_not_called()

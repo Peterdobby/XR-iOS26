@@ -4,10 +4,10 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from . import (asset_stage, boot, boot_candidate, boot_overlays, bootchain_build, components_build, device_fixes, device_tree_build,
+from . import (asset_stage, boot, boot_candidate, boot_overlays, bootchain_build, components_build, data_migration, device_fixes, device_tree_build, disk_ssh,
                image_extract, image_mount, iboot_build, maintenance_candidate, overlays_build, preboot_prepare, ramdisk_deploy,
                role_apply, role_helper_build, runtime_build, system_deploy,
-               system_plan, ticketed_candidate, trustcache, boot_transport, source_boot,
+               system_plan, ticketed_candidate, timing_assets, trustcache, boot_transport, source_boot,
                data_prepare)
 from .config import load, save
 from .firmware_audit import audit
@@ -99,8 +99,10 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
         assets = asset_stage.stage_h11_assets(mounted, root / "h11_stage", ipsw_path=Path(config["ipad"]))
     with image_mount.mounted_os(selected["phone-os"], Path(config["phone"]),
                                 verifier=verify_mounted_phone_os) as mounted:
-        overlays_build.build(mounted, Path(config["phone"]), overlays_build.default_source(),
-                             root / "overlays", force=force)
+        overlay_build = overlays_build.build(mounted, Path(config["phone"]), overlays_build.default_source(),
+                                             root / "overlays", force=force)
+        timing = timing_assets.stage_source(mounted, Path(config["phone"]), root / "timing_stage",
+                                            provenance=overlay_build["image_provenance"])
     plan = system_plan.plan_images(config, {key: selected[key] for key in system_plan.TARGETS},
                                    root / "system-plan.json")
     binaries = built_inputs(root)
@@ -174,7 +176,8 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
     report = {"ipsw_sha256": hashes,
               "images": {kind: str(path) for kind, path in selected.items()},
               "system_plan": plan, "runtime_files": len(runtime_build.SOURCES),
-              "component_files": len(components_build.COMPONENTS), "assets": assets["count"],
+              "component_files": len(components_build.COMPONENTS),
+              "assets": assets["count"] + timing["count"],
               "overlay_files": len(overlays),
               "boot_candidates_ready": bool(boot_ready),
               "stock_boot_inputs_verified": bool(stock_boot and stock_boot["stock_inputs_verified"]),
@@ -245,12 +248,16 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
                                    prepared=custom.get("system_plan"))
     binaries = built_inputs(root)
     overlays = overlay_inputs(root)
+    ssh_payloads = disk_ssh.extract_payload(disk_ssh.default_payload(), root / "source-disk-ssh")
     missing_overlay_hashes = trustcache.missing_cdhashes(disk / "RestoreTrustCache.bin", overlays)
     if missing_overlay_hashes:
         raise ValueError(f"启动 TrustCache 缺少早期启动产物: {missing_overlay_hashes}")
+    missing_ssh_hashes = trustcache.missing_cdhashes(disk / "RestoreTrustCache.bin", ssh_payloads)
+    if missing_ssh_hashes:
+        raise ValueError(f"Disk TrustCache lacks signed SSH tools: {missing_ssh_hashes}; rebuild with make-custom or repair-userland")
     preview = ramdisk_deploy.deploy_fixes(tccd_dir=root, ssh_key=ssh_key, dry_run=True,
         trustcache_bin=disk / "RestoreTrustCache.bin", binary_overrides=binaries,
-        stage_dirs=(root / "h11_stage",), verify_asset_hashes=False)
+        stage_dirs=(root / "h11_stage", root / "timing_stage"), verify_asset_hashes=False)
     if not preview["complete"]:
         raise ValueError("兼容产物部署清单不完整: " + "; ".join(preview["missing"] + preview["problems"]))
     steps = ["maintenance_ram_upload", "populate_xr26_volumes", "prepare_xr26_data",
@@ -307,17 +314,21 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         state["completed"].append("stage_xr_resources")
         save(root / "flash-state.json", state)
         _stage_progress(6, len(steps), "Staging early boot overlays and wireless files")
-        boot_overlays.stage(remote, maintenance_proof["target"]["ECID"], overlays, execute=True)
+        boot_overlays.stage(remote, maintenance_proof["target"]["ECID"], overlays, execute=True,
+                            disk_ssh_payloads=ssh_payloads, ssh_key=ssh_key,
+                            trustcache_bin=disk / "RestoreTrustCache.bin")
         state["completed"].append("stage_boot_overlays")
         save(root / "flash-state.json", state)
         _stage_progress(7, len(steps), "Applying APFS Data roles")
         role_apply.apply(remote, root / "live-role-plan", maintenance_proof["target"]["ECID"], execute=True)
+        state["migration"] = data_migration.stage(remote, maintenance_proof["target"]["ECID"],
+            execute=True, known_record=load(root / "live-role-plan/data-role-live-plan.json").get("blocks"))
         state["completed"].append("apply_data_roles")
         save(root / "flash-state.json", state)
     _stage_progress(8, len(steps), "Deploying runtime libraries, components, and A12 assets")
     ramdisk_deploy.deploy_fixes(tccd_dir=root, ssh_key=ssh_key, dry_run=False,
         trustcache_bin=disk / "RestoreTrustCache.bin", binary_overrides=binaries,
-        stage_dirs=(root / "h11_stage",), verify_asset_hashes=False)
+        stage_dirs=(root / "h11_stage", root / "timing_stage"), verify_asset_hashes=False)
     state["completed"].extend(("deploy_runtime_and_assets", "reboot"))
     _stage_progress(9, len(steps), "Rebooting the device")
     state["awaiting_pwned_dfu_for_disk_boot"] = True

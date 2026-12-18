@@ -35,6 +35,7 @@ class WorkflowTests(unittest.TestCase):
                 workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
                 workflow, "built_inputs", return_value={}), patch.object(
                 workflow, "overlay_inputs", return_value={}), patch.object(
+                workflow.disk_ssh, "extract_payload", return_value={}), patch.object(
                 workflow.trustcache, "missing_cdhashes", return_value=[]), patch.object(
                 workflow.ramdisk_deploy, "deploy_fixes", return_value={"complete": True, "total_files": 218}), patch.object(
                 workflow.system_deploy, "USBRemote") as remote:
@@ -89,6 +90,7 @@ class WorkflowTests(unittest.TestCase):
                 workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
                 workflow, "built_inputs", return_value={}), patch.object(
                 workflow, "overlay_inputs", return_value={}), patch.object(
+                workflow.disk_ssh, "extract_payload", return_value={}), patch.object(
                 workflow.trustcache, "missing_cdhashes", return_value=[]), patch.object(
                 workflow.ramdisk_deploy, "deploy_fixes", side_effect=[
                     {"complete": True, "total_files": 218}, {}]), patch.object(
@@ -99,10 +101,11 @@ class WorkflowTests(unittest.TestCase):
                 workflow.preboot_prepare, "prepare", side_effect=step("preboot")), patch.object(
                 workflow.device_fixes, "stage", side_effect=step("resources")), patch.object(
                 workflow.boot_overlays, "stage", side_effect=step("overlays")), patch.object(
-                workflow.role_apply, "apply", side_effect=step("roles")):
+                workflow.role_apply, "apply", side_effect=step("roles")), patch.object(
+                workflow.data_migration, "stage", side_effect=step("migration")):
             result = workflow.flash(self.config, loader=Path("loader"), irecovery=Path("irecovery"),
                                     ssh_key=Path("key"), execute=True, maintenance_ready=True)
-        self.assertEqual(order, ["identity", "volumes", "data", "preboot", "resources", "overlays", "roles"])
+        self.assertEqual(order, ["identity", "volumes", "data", "preboot", "resources", "overlays", "roles", "migration"])
         self.assertTrue(result["resumed_over_ssh"])
         self.assertIn("maintenance_ram_upload", result["completed"])
         self.assertTrue(result["awaiting_pwned_dfu_for_disk_boot"])
@@ -132,6 +135,7 @@ class WorkflowTests(unittest.TestCase):
                 workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
                 workflow, "built_inputs", return_value={}), patch.object(
                 workflow, "overlay_inputs", return_value={}), patch.object(
+                workflow.disk_ssh, "extract_payload", return_value={}), patch.object(
                 workflow.trustcache, "missing_cdhashes", return_value=[]), patch.object(
                 workflow.ramdisk_deploy, "deploy_fixes", return_value={"complete": True, "total_files": 218}), patch.object(
                 workflow.system_deploy, "USBRemote", return_value=FakeRemote()), patch.object(
@@ -177,8 +181,9 @@ class WorkflowTests(unittest.TestCase):
                 workflow.role_helper_build, "build_helper", return_value={"sha256": "helper"}), patch.object(
                 workflow.image_mount, "mounted_os", return_value=nullcontext(self.root)), patch.object(
                 workflow.components_build, "build_components"), patch.object(
-                workflow.overlays_build, "build"), patch.object(
+                workflow.overlays_build, "build", return_value={"image_provenance": {"manifest_sha384_verified": True}}), patch.object(
                 workflow.asset_stage, "stage_h11_assets", return_value={"count": 210}), patch.object(
+                workflow.timing_assets, "stage_source", return_value={"count": 2}), patch.object(
                 workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
                 workflow, "built_inputs", return_value={}), patch.object(
                 workflow, "overlay_inputs", return_value={}):

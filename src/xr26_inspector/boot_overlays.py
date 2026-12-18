@@ -5,6 +5,7 @@ import hashlib
 import re
 from pathlib import Path
 
+from . import disk_ssh
 from .role_apply import verify_identity
 from .system_deploy import EXPECTED_DEVICES, _layout
 
@@ -22,7 +23,9 @@ def _copy_tree(remote, source: str, target: str) -> None:
         raise ValueError(f"XR 固件复制未报告零错误: {target}")
 
 
-def stage(remote, expected_ecid: int, binaries: dict[str, Path], *, execute: bool = False) -> dict:
+def stage(remote, expected_ecid: int, binaries: dict[str, Path], *, execute: bool = False,
+          disk_ssh_payloads: dict[str, Path] | None = None, ssh_key: Path | None = None,
+          trustcache_bin: Path | None = None) -> dict:
     verify_identity(remote, expected_ecid)
     volumes, _ = _layout(remote)
     if volumes.get("System") != "/dev/disk1s1" or volumes.get("XR26-System") != EXPECTED_DEVICES["XR26-System"]:
@@ -30,6 +33,11 @@ def stage(remote, expected_ecid: int, binaries: dict[str, Path], *, execute: boo
     if set(binaries) != set(TARGETS) or any(not path.is_file() for path in binaries.values()):
         raise ValueError("缺少 mount 或 usermanagerd 构建产物")
     expected = {name: _sha256(path.read_bytes()) for name, path in binaries.items()}
+    if disk_ssh_payloads is not None:
+        if ssh_key is None or trustcache_bin is None:
+            raise ValueError("Disk SSH staging requires an SSH key and disk TrustCache")
+        disk_ssh._validated_payloads(disk_ssh_payloads, trustcache_bin)
+        disk_ssh.rsa_authorized_key(ssh_key)
     result = {"device_ecid_verified": True, "binaries_sha256": expected,
               "device_write_performed": False}
     if not execute:
@@ -60,6 +68,9 @@ def stage(remote, expected_ecid: int, binaries: dict[str, Path], *, execute: boo
         bluetooth = "usr/share/firmware/bluetooth"
         if remote.run(f"[ -d /mnt1/{bluetooth} ] && echo YES || echo NO").strip() == "YES":
             _copy_tree(remote, "/mnt1/" + bluetooth, "/mnt9/" + bluetooth)
+        if disk_ssh_payloads is not None:
+            result["disk_ssh"] = disk_ssh.stage(remote, expected_ecid, ssh_key,
+                                                 disk_ssh_payloads, trustcache_bin)
         result.update(device_write_performed=True, wifi_from_native_system=True)
     finally:
         for mount in reversed(mounted):

@@ -10,7 +10,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from . import device_tree_build, iboot_build, kernel_build, ramdisk_build
+from . import device_tree_build, disk_ssh, iboot_build, kernel_build, ramdisk_build
 from .boot import MUTABLE_BUNDLE_REPORTS, validate_bundle
 from .config import load, save
 from .source_boot import digest
@@ -177,7 +177,8 @@ def build_source_bundles(config: dict, root: Path, ipsw_tool: Path, img4_tool: P
     device_tree_build.build_maintenance(stock / "xr", root / "source-maint-dt", ipsw_tool, img4_tool, force=force)
     ramdisk_build.build(stock / "ipad/RestoreRamDisk.raw", helper, ssh_payload, ssh_public_key,
                         root / "source-maint-ramdisk", ipsw_tool, img4_tool, force=force)
-    disk_bins = {**overlays}
+    ssh_bins = disk_ssh.extract_payload(ssh_payload, root / "source-disk-ssh")
+    disk_bins = {**overlays, **ssh_bins}
     for path in (root / "runtime/l8keychain.dylib", root / "runtime/xra1n_coreauth.dylib",
                  root / "runtime/xra1n_poster.dylib", root / "runtime/xrcam.dylib",
                  root / "components/securityd.patched", root / "components/coreauthd.patched",
