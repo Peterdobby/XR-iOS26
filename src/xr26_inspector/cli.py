@@ -90,6 +90,34 @@ def menu_tool_path(name: str, path: Path) -> Path:
     return selected
 
 
+def _reticket_boot_candidate(config: dict, candidate: Path, role: str, *,
+                             irecovery: Path, tsschecker: Path, img4: Path) -> dict:
+    """Reticket an existing boot-only candidate without rebuilding its payloads."""
+    if role not in ("maintenance", "disk"):
+        raise ValueError(f"Unsupported boot candidate role: {role}")
+    root = Path(config["workspace"]) / "xr26-inspector"
+    prepared = load(root / "make-custom.json")
+    chain = prepared.get("source_bootchain") or {}
+    raw_source = chain.get(f"{role}_raw")
+    source = raw_source or (prepared.get("source_bundles") or {}).get(role)
+    if not source:
+        raise ValueError(f"No local {role} source bundle is recorded; prepare the boot inputs first")
+    source_bundle = Path(source)
+    if not source_bundle.is_dir():
+        raise FileNotFoundError(f"Local {role} source bundle not found: {source_bundle}")
+    if not img4.is_file():
+        raise FileNotFoundError(f"Ticket repackaging requires a local img4 executable: {img4}")
+    print(f"Requesting a fresh {role} boot ticket for the current pwned DFU nonce...", flush=True)
+    fresh = ticket_fetch.fetch(config, irecovery, tsschecker, root / "private-tickets")
+    ticket = Path(fresh["ticket"])
+    if raw_source:
+        bootchain_build.finalize_source_bundle(source_bundle, candidate, ticket, img4, role=role)
+    else:
+        ticketed_candidate.finalize_with_ticket(source_bundle, candidate, ticket, img4, allow_fresh=True)
+    print(f"{role.capitalize()} boot candidate ticketed for the current nonce: {ticket}", flush=True)
+    return fresh
+
+
 def configure(config_path, source):
     try:
         previous = settings(config_path)
@@ -622,26 +650,26 @@ def main(argv=None):
                     root / "maintenance-candidate-v12o", args.maintenance_ticket or args.ticket,
                     img4_tool, allow_fresh=args.fresh_ticket)
                 print(f"Maintenance candidate verified offline: {len(result['files'])} ticketed containers. Current nonce and boot remain unverified.")
-            elif action == "boot-maintenance-candidate":
+            elif action in ("boot-maintenance-candidate", "boot-disk-candidate"):
                 cfg = settings(CONFIG)
-                candidate = Path(cfg["workspace"]) / "xr26-inspector" / "maintenance-candidate-v12o"
-                do_exec = args.execute or (menu and ask_yes("Upload maintenance images to the XR in matching pwned DFU?"))
-                result = boot_transport.boot_maintenance(candidate,
-                    args.loader or Path(_which("usbliter8ctl")),
-                    args.irecovery_tool or Path(_which("irecovery")), execute=do_exec,
+                role = "maintenance" if action == "boot-maintenance-candidate" else "disk"
+                root = Path(cfg["workspace"]) / "xr26-inspector"
+                candidate = root / ("maintenance-candidate-v12o" if role == "maintenance" else "boot-candidate-v59")
+                prompt = ("Upload maintenance images to the XR in matching pwned DFU?" if role == "maintenance" else
+                          "Have the matching system volumes been installed and is the XR in matching pwned DFU?")
+                do_exec = args.execute or (menu and ask_yes(prompt))
+                irecovery = args.irecovery_tool or Path(_which("irecovery"))
+                if do_exec and args.fetch_ticket:
+                    _reticket_boot_candidate(cfg, candidate, role, irecovery=irecovery,
+                        tsschecker=args.tsschecker or Path(_which("tsschecker")),
+                        img4=args.img4_tool or Path(_which("img4")))
+                transport = boot_transport.boot_maintenance if role == "maintenance" else boot_transport.boot_disk
+                result = transport(candidate, args.loader or Path(_which("usbliter8ctl")),
+                    irecovery, execute=do_exec,
                     serial=Path(args.serial) if args.capture_serial else None,
-                    log_dir=Path(cfg["workspace"]) / "xr26-inspector/logs/maintenance")
-                print(f"Maintenance candidate {'uploaded' if do_exec else 'verified offline'}; boot result: {result['boot_result']}")
-            elif action == "boot-disk-candidate":
-                cfg = settings(CONFIG)
-                candidate = Path(cfg["workspace"]) / "xr26-inspector" / "boot-candidate-v59"
-                do_exec = args.execute or (menu and ask_yes("Have the matching system volumes been installed and is the XR in matching pwned DFU?"))
-                result = boot_transport.boot_disk(candidate,
-                    args.loader or Path(_which("usbliter8ctl")),
-                    args.irecovery_tool or Path(_which("irecovery")), execute=do_exec,
-                    serial=Path(args.serial) if args.capture_serial else None,
-                    log_dir=Path(cfg["workspace"]) / "xr26-inspector/logs/disk")
-                print(f"Disk boot candidate {'uploaded' if do_exec else 'verified offline'}; boot result: {result['boot_result']}")
+                    log_dir=root / "logs" / role)
+                caption = "Maintenance candidate" if role == "maintenance" else "Disk boot candidate"
+                print(f"{caption} {'uploaded' if do_exec else 'verified offline'}; boot result: {result['boot_result']}")
             elif action == "apply-data-role":
                 cfg = settings(CONFIG)
                 root = Path(cfg["workspace"]) / "xr26-inspector"

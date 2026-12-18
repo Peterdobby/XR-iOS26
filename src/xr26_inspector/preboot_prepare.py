@@ -12,6 +12,8 @@ PREBOOT_MOUNT = "/mnt11"
 SYSTEM_MOUNT = "/mnt9"
 SYSOS_MOUNT = "/mnt10"
 APPOS_MOUNT = "/mnt1"
+PREBOOT_LAYOUT_VERSION = 2
+CACHE_DIRECTORY = PREBOOT_MOUNT + "/Cryptexes/OS/System/Library/Caches"
 
 
 def _marker(remote, mount: str, volume: str) -> dict:
@@ -26,28 +28,29 @@ def _marker(remote, mount: str, volume: str) -> dict:
 
 
 def _copy_sysos(remote) -> None:
-    command = (
-        "set -e; "
-        "for sub in /mnt10/*; do "
-        "  [ -d \"$sub\" ] || continue; b=${sub#/mnt10/}; "
-        "  if [ \"$b\" = System ]; then "
-        "    for s2 in /mnt10/System/*; do "
-        "      [ -d \"$s2\" ] || continue; b2=${s2#/mnt10/System/}; "
-        "      if [ \"$b2\" = Library ]; then "
-        "        for s3 in /mnt10/System/Library/*; do "
-        "          [ -d \"$s3\" ] || continue; b3=${s3#/mnt10/System/Library/}; "
-        "          if [ \"$b3\" != Caches ]; then "
-        "            /usr/local/bin/xr26_fastcopy --sync-tree \"$s3\" \"/mnt11/Cryptexes/OS/System/Library/$b3\"; "
-        "          fi; "
-        "        done; "
-        "      else /usr/local/bin/xr26_fastcopy --sync-tree \"$s2\" \"/mnt11/Cryptexes/OS/System/$b2\"; fi; "
-        "    done; "
-        "  else /usr/local/bin/xr26_fastcopy --sync-tree \"$sub\" \"/mnt11/Cryptexes/OS/$b\"; fi; "
-        "done; echo XR26_SYSOS_COPY_OK"
-    )
-    output = remote.run(command, timeout=7200)
-    if "XR26_SYSOS_COPY_OK" not in output:
+    # Early dyld/launchd startup must find real cache files before mount-phase-1
+    # can overlay the SysOS volume. Copy Caches along with the rest of SysOS.
+    output = remote.run("/usr/local/bin/xr26_fastcopy --sync-tree /mnt10 /mnt11/Cryptexes/OS", timeout=7200)
+    if not re.search(r"\berrors=0\b", output):
         raise ValueError("SystemOS 复制未完成")
+
+
+def _physical_cache_check(remote, caches: str) -> None:
+    dyld = caches + "/com.apple.dyld"
+    payload = dyld + "/dyld_shared_cache_arm64e"
+    remote.run(f"[ -d {caches} ] && [ ! -L {caches} ] && "
+               f"[ -d {dyld} ] && [ ! -L {dyld} ] && "
+               f"[ -s {payload} ] && [ ! -L {payload} ]")
+
+
+def _migrate_legacy_cache_link(remote) -> None:
+    backup = CACHE_DIRECTORY + ".before-xr26-cache-link"
+    # Only called for a matching legacy marker. Preserve the old link when
+    # possible; on a repeated interrupted upgrade remove only the symlink.
+    remote.run(f"if [ -L {CACHE_DIRECTORY} ]; then "
+               f"if [ ! -e {backup} ] && [ ! -L {backup} ]; then "
+               f"/bin/mv {CACHE_DIRECTORY} {backup}; "
+               f"else /bin/rm {CACHE_DIRECTORY}; fi; fi")
 
 
 def prepare(remote, expected_ecid: int, *, execute: bool = False) -> dict:
@@ -82,42 +85,50 @@ def prepare(remote, expected_ecid: int, *, execute: bool = False) -> dict:
         sysos = _marker(remote, SYSOS_MOUNT, "XR26-SysOS")
         appos = _marker(remote, APPOS_MOUNT, "XR26-AppOS")
         desired = {"system_sha384": system["sha384"], "sysos_sha384": sysos["sha384"],
-                   "appos_sha384": appos["sha384"], "state": "complete"}
+                   "appos_sha384": appos["sha384"], "state": "complete",
+                   "layout_version": PREBOOT_LAYOUT_VERSION}
+        legacy_desired = {key: value for key, value in desired.items() if key != "layout_version"}
         marker = PREBOOT_MOUNT + "/.xr26-preboot-state.json"
         existing = remote.run(f"/bin/cat {marker} 2>/dev/null || true").strip()
         skip_copy = False
+        legacy_layout = False
         if existing:
             observed = json.loads(existing)
             if observed == desired:
                 result.update(preboot_ready=True, reused=True)
                 skip_copy = True
+            elif observed in (legacy_desired, {**legacy_desired, "state": "in_progress"}):
+                legacy_layout = True
+                print("Upgrading Preboot layout: copying the physical shared cache before early userspace startup", flush=True)
             elif observed != {**desired, "state": "in_progress"}:
                 raise ValueError("Preboot 存在不匹配的断点标记")
         if not skip_copy:
+            _physical_cache_check(remote, SYSOS_MOUNT + "/System/Library/Caches")
             if not existing:
                 remote.run("for p in /mnt11/Cryptexes/OS /mnt11/Cryptexes/App; do "
                            "if [ -e \"$p\" ]; then "
                            "[ ! -e \"$p.before-xr26\" ] || exit 1; "
                            "/bin/mv \"$p\" \"$p.before-xr26\" || exit 1; "
                            "fi; done")
+            if legacy_layout:
+                # Migrate before saving a v2 in-progress marker, so interruption
+                # can never strand the legacy symlink behind a new marker.
+                _migrate_legacy_cache_link(remote)
+            remote.run(f"[ ! -L {CACHE_DIRECTORY} ]")
             remote.run(f"/bin/cat > {marker}", (json.dumps({**desired, "state": "in_progress"}) + "\n").encode())
             remote.run("if [ -e /mnt11/cryptex1/current ]; then "
                        "[ ! -e /mnt11/cryptex1/current.18712 ] && "
                        "/bin/mv /mnt11/cryptex1/current /mnt11/cryptex1/current.18712; fi")
             remote.run("/bin/mkdir -p /mnt11/Cryptexes/OS/System/Library /mnt11/Cryptexes/App")
-            remote.run("[ ! -e /mnt11/Cryptexes/OS/System/Library/Caches ] || "
-                       "[ -L /mnt11/Cryptexes/OS/System/Library/Caches ]")
             _copy_sysos(remote)
-            remote.run("[ -L /mnt11/Cryptexes/OS/System/Library/Caches ] || "
-                       "/bin/ln -s /System/Library/Caches /mnt11/Cryptexes/OS/System/Library/Caches")
             copied = remote.run(f"/usr/local/bin/xr26_fastcopy --sync-tree {APPOS_MOUNT} "
                                 "/mnt11/Cryptexes/App", timeout=7200)
             if not re.search(r"\berrors=0\b", copied):
                 raise ValueError("AppOS 复制未报告零错误")
+        _physical_cache_check(remote, CACHE_DIRECTORY)
         remote.run("[ -d /mnt11/Cryptexes/OS/System/Library/PrivateFrameworks ] && "
                    "[ -d /mnt11/Cryptexes/OS/System/DriverKit ] && "
-                   "[ -d /mnt11/Cryptexes/App ] && "
-                   "[ -L /mnt11/Cryptexes/OS/System/Library/Caches ]")
+                   "[ -d /mnt11/Cryptexes/App ]")
         cache = "/mnt9/System/Library/Caches/com.apple.dyld"
         backup = cache + ".xr26-original"
         remote.run(f"if [ -e {cache} ] && [ ! -L {cache} ] && [ ! -e {backup} ]; "
