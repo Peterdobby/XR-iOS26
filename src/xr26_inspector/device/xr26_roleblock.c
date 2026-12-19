@@ -124,7 +124,7 @@ static int expected_hash_matches(const unsigned char *block, const char *hex) {
 int main(int argc, char **argv) {
     if (argc == 4 && !strcmp(argv[1], "read-range")) return print_range(argv[2], argv[3]);
     if (argc == 2 && !strcmp(argv[1], "version")) {
-        puts("XR26_ROLEBLOCK_HASH_GUARD_V1");
+        puts("XR26_ROLEBLOCK_HASH_GUARD_V2");
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "identity")) return print_identity();
@@ -166,9 +166,11 @@ int main(int argc, char **argv) {
     unsigned long new_role = strtoul(argv[5], &end, 0);
     if (!end || *end || new_role > UINT16_MAX) { close(fd); return 2; }
     int xr26_target = !strcmp(argv[3], "XR26-Data") &&
-                      old_role == 0x20 && new_role == 0x40;
+                      ((old_role == 0x20 && new_role == 0x40) ||
+                       (old_role == 0x40 && new_role == 0x20));
     int native_data_target = !strcmp(argv[3], "Data") &&
-                             old_role == 0x40 && new_role == 0x00;
+                             ((old_role == 0x40 && new_role == 0x00) ||
+                              (old_role == 0x00 && new_role == 0x40));
     if (!xr26_target && !native_data_target) {
         fprintf(stderr, "target outside exact role allowlist\n"); close(fd); return 8;
     }

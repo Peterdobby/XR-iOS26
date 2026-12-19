@@ -11,15 +11,19 @@ from .role_plan import plan_live
 
 HELPER = "/usr/local/bin/xr26_roleblock"
 VERSION = "XR26_ROLEBLOCK_HASH_GUARD_V1"
+REVERSE_VERSION = "XR26_ROLEBLOCK_HASH_GUARD_V2"
 
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def verify_identity(remote, expected_ecid: int) -> None:
-    if remote.run(f"{HELPER} version").strip() != VERSION:
+def verify_identity(remote, expected_ecid: int, *, require_reverse: bool = False) -> None:
+    version = remote.run(f"{HELPER} version").strip()
+    if version not in (VERSION, REVERSE_VERSION):
         raise ValueError("维护环境未运行带哈希守卫的角色工具")
+    if require_reverse and version != REVERSE_VERSION:
+        raise ValueError("反向 Data 角色操作需要 V2 哈希守卫角色工具")
     identity = remote.run(f"{HELPER} identity").strip()
     match = re.fullmatch(r"ECID_RAW:([0-9A-Fa-f]{16}) TARGET:N841", identity)
     raw_ecid = bytes.fromhex(match.group(1)) if match else b""

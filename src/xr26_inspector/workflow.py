@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import (asset_stage, boot, boot_candidate, boot_overlays, bootchain_build, components_build, data_migration, device_fixes, device_tree_build, disk_ssh,
                image_extract, image_mount, iboot_build, maintenance_candidate, overlays_build, preboot_prepare, ramdisk_deploy,
-               role_apply, role_helper_build, runtime_build, system_deploy,
+               role_apply, role_helper_build, runtime_build, service_state, system_deploy,
                system_plan, ticketed_candidate, timing_assets, trustcache, boot_transport, source_boot,
                data_prepare)
 from .config import load, save
@@ -255,9 +255,12 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
     missing_ssh_hashes = trustcache.missing_cdhashes(disk / "RestoreTrustCache.bin", ssh_payloads)
     if missing_ssh_hashes:
         raise ValueError(f"Disk TrustCache lacks signed SSH tools: {missing_ssh_hashes}; rebuild with make-custom or repair-userland")
+    stage_dirs = (root / "h11_stage", root / "timing_stage")
+    if (root / "h11_stage_v59").is_dir():
+        stage_dirs = (stage_dirs[0], root / "h11_stage_v59", stage_dirs[1])
     preview = ramdisk_deploy.deploy_fixes(tccd_dir=root, ssh_key=ssh_key, dry_run=True,
         trustcache_bin=disk / "RestoreTrustCache.bin", binary_overrides=binaries,
-        stage_dirs=(root / "h11_stage", root / "timing_stage"), verify_asset_hashes=False)
+        stage_dirs=stage_dirs, verify_asset_hashes=False)
     if not preview["complete"]:
         raise ValueError("兼容产物部署清单不完整: " + "; ".join(preview["missing"] + preview["problems"]))
     steps = ["maintenance_ram_upload", "populate_xr26_volumes", "prepare_xr26_data",
@@ -302,7 +305,8 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         state["volume_population_status"] = "complete"
         save(root / "flash-state.json", state)
         _stage_progress(3, len(steps), "Preparing XR26 Data")
-        data_prepare.prepare(remote, maintenance_proof["target"]["ECID"], execute=True)
+        state["data_prepare"] = data_prepare.prepare(
+            remote, maintenance_proof["target"]["ECID"], execute=True)
         state["completed"].append("prepare_xr26_data")
         save(root / "flash-state.json", state)
         _stage_progress(4, len(steps), "Preparing native Preboot")
@@ -323,12 +327,24 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         role_apply.apply(remote, root / "live-role-plan", maintenance_proof["target"]["ECID"], execute=True)
         state["migration"] = data_migration.stage(remote, maintenance_proof["target"]["ECID"],
             execute=True, known_record=load(root / "live-role-plan/data-role-live-plan.json").get("blocks"))
+        # The V56 live XR baseline keeps camera daemons enabled while disabling
+        # the Pearl/PassKit services that otherwise block SpringBoard on this
+        # SEP-less Data layout. Reconcile the lists after the role swap so the
+        # helper sees the final XR26-Data role and preserves unrelated keys.
+        service_backup = root / "private/service-state-backups"
+        remote.run("/sbin/mount_apfs /dev/disk1s12 /mnt10", timeout=120)
+        try:
+            state["service_state"] = service_state.reconcile(
+                remote, maintenance_proof["target"]["ECID"], service_backup, execute=True)
+        finally:
+            remote.run("/usr/local/bin/xr26_fastcopy --umount /mnt10", timeout=120)
+        remote.run("/sbin/fsck_apfs -q -y /dev/disk1s12", timeout=1200)
         state["completed"].append("apply_data_roles")
         save(root / "flash-state.json", state)
     _stage_progress(8, len(steps), "Deploying runtime libraries, components, and A12 assets")
     ramdisk_deploy.deploy_fixes(tccd_dir=root, ssh_key=ssh_key, dry_run=False,
         trustcache_bin=disk / "RestoreTrustCache.bin", binary_overrides=binaries,
-        stage_dirs=(root / "h11_stage", root / "timing_stage"), verify_asset_hashes=False)
+        stage_dirs=stage_dirs, verify_asset_hashes=False)
     state["completed"].extend(("deploy_runtime_and_assets", "reboot"))
     _stage_progress(9, len(steps), "Rebooting the device")
     state["awaiting_pwned_dfu_for_disk_boot"] = True

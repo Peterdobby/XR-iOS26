@@ -9,12 +9,23 @@ class FakeRemote:
     def __init__(self):
         self.commands = []
         self.marker = ""
+        self.directories = set()
+        self.symlinks = set()
         self.system_marker = json.dumps({"volume": "XR26-System", "state": "complete", "sha384": "a" * 96})
 
     def run(self, command, data=None, timeout=60):
         self.commands.append(command)
         if command == "/sbin/mount":
             return "/dev/md0 on / (apfs)"
+        if command.startswith("[ -L ") and "echo LINK || echo CLEAR" in command:
+            target = command.split()[2]
+            return "LINK\n" if target in self.symlinks else "CLEAR\n"
+        if command.startswith("[ -d ") and "echo PRESENT || echo ABSENT" in command:
+            target = command.split()[2]
+            return "PRESENT\n" if target in self.directories else "ABSENT\n"
+        if command.startswith("/bin/mkdir -p /mnt10/"):
+            self.directories.add(command.removeprefix("/bin/mkdir -p "))
+            return ""
         if "cat /mnt9/.xr26-install-state.json" in command:
             return self.system_marker
         if "cat /mnt10/.xr26-data-state.json" in command:
@@ -60,6 +71,7 @@ class DataPrepareTests(unittest.TestCase):
     def test_existing_complete_data_is_reused_without_format_or_copy(self):
         remote = FakeRemote()
         remote.marker = json.dumps({"source_sha384": "a" * 96, "state": "complete"})
+        remote.directories = {"/mnt10/" + rel for rel, *_ in data_prepare.BOOTSTRAP_DIRECTORIES}
         original_marker = remote.marker
         volumes = {**system_deploy.EXPECTED_DEVICES, "Data": "/dev/disk1s2",
                    "XR26-Data": "/dev/disk1s12"}
@@ -74,6 +86,26 @@ class DataPrepareTests(unittest.TestCase):
         self.assertFalse(result["device_write_performed"])
         self.assertEqual(remote.marker, original_marker)
         read_roles.assert_called_once_with(remote)
+        self.assertFalse(any("newfs_apfs" in command or "--sync-tree" in command
+                             for command in remote.commands))
+
+    def test_existing_complete_data_repairs_missing_bootstrap_directories(self):
+        remote = FakeRemote()
+        remote.marker = json.dumps({"source_sha384": "a" * 96, "state": "complete"})
+        original_marker = remote.marker
+        volumes = {**system_deploy.EXPECTED_DEVICES, "Data": "/dev/disk1s2",
+                   "XR26-Data": "/dev/disk1s12"}
+        roles = {"Data": {"role": 0x40, "unencrypted": False},
+                 "XR26-Data": {"role": 0x20, "unencrypted": True}}
+        with patch.object(data_prepare, "verify_identity"), patch.object(
+                data_prepare, "_layout", return_value=(volumes, {})), patch.object(
+                data_prepare, "_roles", return_value=roles):
+            result = data_prepare.prepare(remote, 123, execute=True)
+        self.assertTrue(result["reused"])
+        self.assertTrue(result["device_write_performed"])
+        self.assertEqual(set(result["data_bootstrap_layout"]["changed"]),
+                         {rel for rel, *_ in data_prepare.BOOTSTRAP_DIRECTORIES})
+        self.assertEqual(remote.marker, original_marker)
         self.assertFalse(any("newfs_apfs" in command or "--sync-tree" in command
                              for command in remote.commands))
 

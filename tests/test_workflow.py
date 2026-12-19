@@ -9,10 +9,17 @@ from xr26_inspector.config import load, save
 
 
 class FakeRemote:
+    def __init__(self):
+        self.commands = []
+
     def __enter__(self):
         return self
     def __exit__(self, *_):
         return False
+
+    def run(self, command, **_):
+        self.commands.append(command)
+        return ""
 
 
 class WorkflowTests(unittest.TestCase):
@@ -78,6 +85,8 @@ class WorkflowTests(unittest.TestCase):
 
     def test_flash_execute_orders_stages_and_saves_checkpoint(self):
         order = []
+        optional = self.root / "xr26-inspector/h11_stage_v59"
+        optional.mkdir(parents=True)
         def step(name, result=None):
             def call(*_, **__):
                 order.append(name)
@@ -93,7 +102,7 @@ class WorkflowTests(unittest.TestCase):
                 workflow.disk_ssh, "extract_payload", return_value={}), patch.object(
                 workflow.trustcache, "missing_cdhashes", return_value=[]), patch.object(
                 workflow.ramdisk_deploy, "deploy_fixes", side_effect=[
-                    {"complete": True, "total_files": 218}, {}]), patch.object(
+                    {"complete": True, "total_files": 218}, {}]) as deploy, patch.object(
                 workflow.system_deploy, "USBRemote", return_value=fake), patch.object(
                 workflow.role_apply, "verify_identity", side_effect=step("identity")), patch.object(
                 workflow.system_deploy, "populate", side_effect=step("volumes")), patch.object(
@@ -102,10 +111,18 @@ class WorkflowTests(unittest.TestCase):
                 workflow.device_fixes, "stage", side_effect=step("resources")), patch.object(
                 workflow.boot_overlays, "stage", side_effect=step("overlays")), patch.object(
                 workflow.role_apply, "apply", side_effect=step("roles")), patch.object(
-                workflow.data_migration, "stage", side_effect=step("migration")):
+                workflow.data_migration, "stage", side_effect=step("migration")), patch.object(
+                workflow.service_state, "reconcile", side_effect=step("services")):
             result = workflow.flash(self.config, loader=Path("loader"), irecovery=Path("irecovery"),
                                     ssh_key=Path("key"), execute=True, maintenance_ready=True)
-        self.assertEqual(order, ["identity", "volumes", "data", "preboot", "resources", "overlays", "roles", "migration"])
+        self.assertEqual(order, ["identity", "volumes", "data", "preboot", "resources", "overlays", "roles", "migration", "services"])
+        expected_stages = (self.root / "xr26-inspector/h11_stage", optional,
+                           self.root / "xr26-inspector/timing_stage")
+        self.assertEqual(deploy.call_args_list[0].kwargs["stage_dirs"], expected_stages)
+        self.assertEqual(deploy.call_args_list[1].kwargs["stage_dirs"], expected_stages)
+        self.assertEqual(fake.commands, ["/sbin/mount_apfs /dev/disk1s12 /mnt10",
+            "/usr/local/bin/xr26_fastcopy --umount /mnt10",
+            "/sbin/fsck_apfs -q -y /dev/disk1s12"])
         self.assertTrue(result["resumed_over_ssh"])
         self.assertIn("maintenance_ram_upload", result["completed"])
         self.assertTrue(result["awaiting_pwned_dfu_for_disk_boot"])

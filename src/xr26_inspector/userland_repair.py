@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import boot_transport, data_migration, disk_ssh, system_deploy
+from . import boot_transport, data_migration, data_prepare, disk_ssh, system_deploy
 from .config import load, save
 
 
@@ -40,6 +40,10 @@ def repair(config: dict, ssh_key: Path, ipsw_tool: Path, img4_tool: Path,
     trustcache = raw / "RestoreTrustCache.bin"
     with system_deploy.USBRemote(ssh_key, verify_transfers=False) as remote:
         print("Checking installed XR26-Data and its migration marker", flush=True)
+        layout = data_prepare.repair_existing_layout(
+            remote, proof["target"]["ECID"], execute=True)
+        state["data_bootstrap_layout"] = layout
+        state["device_write_performed"] |= layout["device_write_performed"]
         migration = data_migration.stage(remote, proof["target"]["ECID"], execute=True,
                                          known_record=known)
         state["migration"] = migration

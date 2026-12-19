@@ -117,3 +117,98 @@ def plan_live(read_block, output_dir: Path, *, records: list[dict] | None = None
     plan["backups"] = {label: str(output_dir / (label + "-before.bin")) for label in ("Data", "XR26-Data")}
     save(output_dir / "data-role-live-plan.json", plan)
     return plan
+
+
+def plan_reverse_data(native_block: bytes, xr26_block: bytes) -> dict:
+    """Plan the temporary V17-style Data roles from the completed XR26 layout."""
+    native = inspect_block(native_block)
+    xr26 = inspect_block(xr26_block)
+    if (native["name"], native["role"], native["unencrypted"]) != ("Data", 0, False):
+        raise ValueError("原生 Data 不在已完成安装的 role=0 状态")
+    if (xr26["name"], xr26["role"], xr26["unencrypted"]) != ("XR26-Data", 0x40, True):
+        raise ValueError("XR26-Data 不在已完成安装的 role=0x40 非加密状态")
+    native_after = _updated(native_block, 0x40)
+    xr26_after = _updated(xr26_block, 0x20)
+    return {"direction": "temporary_first_boot",
+            "write_order": ["Data", "XR26-Data"],
+            "changes": {
+                "Data": {"before_sha256": native["sha256"],
+                         "after_sha256": hashlib.sha256(native_after).hexdigest(),
+                         "old_role": 0, "new_role": 0x40},
+                "XR26-Data": {"before_sha256": xr26["sha256"],
+                              "after_sha256": hashlib.sha256(xr26_after).hexdigest(),
+                              "old_role": 0x40, "new_role": 0x20}},
+            "device_write_performed": False, "physical_blocks_verified": False}
+
+
+def plan_reverse_live(read_block, output_dir: Path, *,
+                      records: list[dict] | None = None) -> dict:
+    """Save fresh block backups and plan a resumable temporary role reversal.
+
+    The intermediate state has two Data-role volumes. It is accepted only if
+    both original blocks were already backed up in this reverse-plan folder.
+    """
+    if records is None:
+        records = ContainerReader(read_block).volumes()
+    by_name = {record["name"]: record for record in records}
+    if len(by_name) != len(records) or "Data" not in by_name or "XR26-Data" not in by_name:
+        raise ValueError("APFS 卷名缺失或重复")
+    native_record, xr26_record = by_name["Data"], by_name["XR26-Data"]
+    if (native_record["slot"], xr26_record["slot"]) != (2, 12):
+        raise ValueError("临时角色操作只支持当前 XR 的 Data 槽位 2/12")
+    if native_record["unencrypted"] or not xr26_record["unencrypted"]:
+        raise ValueError("Data 卷加密状态不符合预期")
+    native = read_block(native_record["physical_block"])
+    xr26 = read_block(xr26_record["physical_block"])
+    if (hashlib.sha256(native).hexdigest() != native_record["sha256"]
+            or hashlib.sha256(xr26).hexdigest() != xr26_record["sha256"]):
+        raise ValueError("APFS 卷超级块在扫描后发生变化")
+    state = (native_record["role"], xr26_record["role"])
+    expected_names = {(0, 0x40): ["XR26-Data"],
+                      (0x40, 0x40): ["Data", "XR26-Data"],
+                      (0x40, 0x20): ["Data"]}.get(state)
+    actual_names = [record["name"] for record in records if record["role"] == 0x40]
+    if expected_names is None or actual_names != expected_names:
+        raise ValueError(f"临时 Data 角色前态或中间态异常: {state}, {actual_names}")
+    blocks = {"Data": native_record, "XR26-Data": xr26_record}
+    report_path = output_dir / "reverse-data-role-live-plan.json"
+    if state == (0x40, 0x20):
+        report = {"direction": "temporary_first_boot", "already_applied": True,
+                  "device_write_performed": False, "physical_blocks_verified": True,
+                  "blocks": blocks}
+        save(report_path, report)
+        return report
+
+    backups = {name: output_dir / (name + "-before-reverse.bin")
+               for name in ("Data", "XR26-Data")}
+    if state == (0x40, 0x40):
+        if any(not path.is_file() or path.is_symlink() for path in backups.values()):
+            raise ValueError("双 Data 角色中间态缺少可信的反向操作备份")
+        prior = plan_reverse_data(backups["Data"].read_bytes(),
+                                  backups["XR26-Data"].read_bytes())
+        if (hashlib.sha256(native).hexdigest() != prior["changes"]["Data"]["after_sha256"]
+                or hashlib.sha256(xr26).hexdigest() != prior["changes"]["XR26-Data"]["before_sha256"]):
+            raise ValueError("双 Data 角色中间态与反向操作备份不匹配")
+        prior.update(partially_applied=True, write_order=["XR26-Data"],
+                     physical_blocks_verified=True, device_ecid_verified=False,
+                     blocks=blocks, backups={name: str(path) for name, path in backups.items()})
+        save(report_path, prior)
+        return prior
+
+    plan = plan_reverse_data(native, xr26)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for name, block in (("Data", native), ("XR26-Data", xr26)):
+        path = backups[name]
+        if path.is_symlink() or (path.exists() and path.read_bytes() != block):
+            raise ValueError(f"已有反向操作备份与当前设备不同: {path}")
+        if not path.exists():
+            with path.open("xb") as stream:
+                stream.write(block)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if path.read_bytes() != block:
+                raise ValueError(f"APFS 反向操作备份回读失败: {path}")
+    plan.update(physical_blocks_verified=True, device_ecid_verified=False,
+                blocks=blocks, backups={name: str(path) for name, path in backups.items()})
+    save(report_path, plan)
+    return plan
