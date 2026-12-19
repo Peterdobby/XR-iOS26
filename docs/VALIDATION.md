@@ -2,12 +2,13 @@
 
 | Feature | Status | Notes |
 |---|---|---|
-| Tethered boot to SpringBoard | ⚠️ Activation screen reached | December 19 fresh install generated UID 501 and persona files. The later disk boot reached the iOS 26.0.1 (23A355) activation screen with normal USB, SSH and working touch. Desktop after activation is not yet confirmed. |
+| Tethered boot to SpringBoard | ✅ LaunchServices desktop path exercised | The target reached normal USB/SSH with working touch and wallpaper. After the post-migration userland repair, LaunchServices rebuilt successfully and all 42 official staged app bundle IDs were registered. Activation remains a separate device-state step. |
 | Clean 18.7.12 baseline and experimental volumes | ✅ Installation stages completed | The live CLI run completed all nine device stages, including Preboot, Data-role changes and 218 runtime/asset files. This is separate from proving successful UI startup. |
 | Source-built maintenance USB SSH | ✅ Confirmed in live installation | RSA login, USB forwarding and device-volume operations succeeded during the completed installation stages. |
 | NanoRegistry compatibility frameworks | ✅ Daemon starts; activation still fails | The older source builder used `-Wl,-no_uuid`, and dyld rejected BridgeReporting for missing `LC_UUID`. Both frameworks were rebuilt with UUID load commands, signed, added to the disk TrustCache and installed in physical Preboot. On the next boot `nanoregistryd` remained running, but the owner reported normal activation still failed. |
 | Display / Touch / GPU (Metal `g11p`) | ✅ Touch on activation screen | The XR's native signed Multitouch IMG4 was missing from XR26-System. It was copied from original Preboot, read back, and paired with the trusted early `mount` wrapper. UART reported successful firmware validation and Multitouch HID startup; the owner confirmed touch. |
 | Wallpaper (`PosterBoard`) | ✅ Owner confirmed restored | The installed PosterBoard and `xra1n_poster.dylib` match local signed builds byte for byte. PosterBoard runs and the owner reported wallpaper was restored. |
+| Post-migration system-app registration | ✅ 42/42 bundle IDs registered | Full generic Procursus bootstrap, `/var/jb/bin/sh -> /bin/sh`, delayed launchd registration and source `mtree` metadata repair were exercised. Logs show `SUCCESS Finished rebuilding LS database` and successful records for Calculator, Safari, Maps, Camera, Photos, Messages and Compass. |
 | Wi-Fi Password Persistence | Prior experiments | `apfs_is_valid_class` + `l8keychain.dylib`; not revalidated in the new installation. |
 | Flashlight & Camera Modes | Prior experiments | DeviceTree `unique-model=D79AP` + `ISP.img4` + `CMCapture/D79`; not revalidated in the new installation. |
 | Camera Viewfinder & Portrait Stability | 🧪 Ready (V59) | `xrcam.dylib` silent-audio fallback + `AppleDepth` `ARCylon-H11` |

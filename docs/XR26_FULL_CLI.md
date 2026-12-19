@@ -79,6 +79,14 @@ After the maintenance environment is reachable, `volume-check` reads device iden
 
 `prepare-data` is an earlier maintenance step. The execute branch creates `XR26-Data` only after checking the `XR26-System` completion marker, confirms its nonencrypted `0x20` role, copies `/private/var_template` or `/private/var` from the new system volume, unmounts and checks the new filesystem. This stage completed on the target XR.
 
+For a desktop that still contains only Phone and Settings after migration, use
+the post-migration [userland app repair path](USERLAND_APP_REPAIR.md). It is
+deliberately separate from the three-volume flash: it verifies and copies the
+42 official staged apps, installs the user-supplied generic bootstrap, fixes
+the `/var/jb/bin/sh` link, runs a launchd-context registration wrapper and
+checks LaunchServices records. `migration_skip.stage` is an optional marker
+step and reports that its screen-skipping effect is not guaranteed.
+
 `stage-device-fixes` copies XR-specific camera, ISP, media and audio resources from the phone's native volumes, prepares `CMCapture/D79`, and initializes software Keychain state on the new Data volume. It runs after Preboot preparation and before `apply-data-role`. Its default is a read-only identity/layout check; the execute branch ran on the target XR.
 
 `stage-boot-overlays` runs in the same interval. It installs the signed mount wrapper and patched `usermanagerd` built from the selected iPhone 11 OS image, then copies XR-native Wi-Fi and optional Bluetooth firmware from the original System volume. It verifies local binary hashes against build reports and their CDHashes against the disk candidate before writing. Its execute branch ran on the target XR.

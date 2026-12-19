@@ -2,7 +2,7 @@
 
 A local verifier and experimental tethered boot/deployment wrapper for **iOS 26.0.1 (`23A355`)** on
 the **A12 iPhone XR** (`iPhone11,8`, `N841AP`), starting from **iOS 18.7.12 (`22H390`)**.
-It inventories user-supplied IPSWs and builds the firmware-derived boot inputs locally. Historical V49–V58 live XR runs recorded UID 501 creation, SpringBoard startup, USB SSH, A12 GPU/touch repairs and a usable desktop. On December 19, a fresh installation generated its own UID 501 session and reached the iOS 26.0.1 (`23A355`) activation screen. Touch was restored after copying the XR's signed native Multitouch firmware from its original Preboot and staging the trusted early `mount` wrapper: UART reported `firmwareExecutionCallback() Validation Successful` and `[AppleMultitouchHIDService] Start succeeded`, and the owner confirmed touch. The owner subsequently confirmed wallpaper was restored. Normal activation still fails on this fresh installation; a completed desktop setup has not been verified.
+It inventories user-supplied IPSWs and builds the firmware-derived boot inputs locally. Historical V49–V58 live XR runs recorded UID 501 creation, SpringBoard startup, USB SSH, A12 GPU/touch repairs and a usable desktop. The post-migration userland repair path has now been exercised on the target: a complete generic bootstrap, the launchd shell context and exact app-tree metadata repair led to a successful LaunchServices rebuild and registration of all 42 official staged system-app bundle IDs. Touch and wallpaper were also confirmed on the target. Activation remains a separate device-state step and is not bypassed by this repository.
 The tool follows the separate XR26 volume route. Data preparation now creates the generic `/private/var` bootstrap directories (`keybags`, `PersonaVolumes`, `Users`, `db/UserManagement`, `Logs/CrashReporter`, and `mobile/tmp` with `501:501/1777`) before the first user-session initialization. It never copies historical `persona.kb` or `usersession.kb` files. The complete workflow also reconciles the V56 launchd service profile and source-builds two NanoRegistry compatibility frameworks for Preboot. The builder requires their `LC_UUID` load commands because dyld rejected an earlier UUID-less BridgeReporting build. A guarded repair preserves that exact older build before installing the corrected one. The workflow includes an optional `h11_stage_v59` asset manifest when present. See the [first-session experiment](docs/SESSION_BOOTSTRAP.md) and [boot diagnosis](docs/BOOT_DIAGNOSTICS.md).
 
 ```sh
@@ -130,6 +130,21 @@ Run `./xr26.sh device` while the phone is booted normally and connected over USB
 No Apple firmware, signing tickets, or device-bound boot images are included in this repository.
 They remain in your local workspace.
 See [source and third-party notes](THIRD_PARTY.md) for the migrated runtime source provenance.
+
+## Restoring missing system apps after migration
+
+If an installed XR26 desktop contains only Phone and Settings, use the
+[userland app repair path](docs/USERLAND_APP_REPAIR.md). It verifies the 42
+official iPhone 11 23A355 staged bundles, repairs their original modes and
+hashes on `XR26-System`, installs a user-supplied generic Procursus tree on
+Data, fixes the `/var/jb/bin/sh` link required by launchd, and runs registration
+from the launchd bootstrap context. The repository contains only source,
+manifests and repair code; it does not distribute Apple apps, IPSWs or the
+bootstrap archive.
+
+The success gate is a LaunchServices database rebuild plus registration records
+for every source bundle ID. A zero exit code from an SSH `uicache` process is
+not sufficient.
 
 ## Current limits
 

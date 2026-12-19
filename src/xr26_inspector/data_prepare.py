@@ -28,6 +28,10 @@ BOOTSTRAP_DIRECTORIES = (
     ("keybags", 0, 0, "0755"),
     ("PersonaVolumes", 0, 0, "0755"),
     ("Users", 0, 0, "0755"),
+    # LaunchServices runs as UID 501 and creates its database under /var/db.
+    # The official 23A355 /private/var template owns both directories by 501:20.
+    ("db", 501, 20, "0755"),
+    ("db/lsd", 501, 20, "0755"),
     ("db/com.apple.xpc.launchd", 0, 0, "0755"),
     ("db/UserManagement", 0, 0, "0755"),
     ("Logs/CrashReporter", 0, 0, "0755"),
