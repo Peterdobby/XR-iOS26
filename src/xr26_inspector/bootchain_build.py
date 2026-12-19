@@ -179,6 +179,11 @@ def build_source_bundles(config: dict, root: Path, ipsw_tool: Path, img4_tool: P
                         root / "source-maint-ramdisk", ipsw_tool, img4_tool, force=force)
     ssh_bins = disk_ssh.extract_payload(ssh_payload, root / "source-disk-ssh")
     disk_bins = {**overlays, **ssh_bins}
+    for name in ("BridgeReporting", "NanoBackup"):
+        path = root / "nano-stubs" / name
+        if not path.is_file() or path.is_symlink():
+            raise FileNotFoundError(f"Missing source-built V53 Nano framework: {path}")
+        disk_bins[name] = path
     for path in (root / "runtime/l8keychain.dylib", root / "runtime/xra1n_coreauth.dylib",
                  root / "runtime/xra1n_poster.dylib", root / "runtime/xrcam.dylib",
                  root / "components/securityd.patched", root / "components/coreauthd.patched",

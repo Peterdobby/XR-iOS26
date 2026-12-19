@@ -42,6 +42,7 @@ class WorkflowTests(unittest.TestCase):
                 workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
                 workflow, "built_inputs", return_value={}), patch.object(
                 workflow, "overlay_inputs", return_value={}), patch.object(
+                workflow, "nano_stub_inputs", return_value={}), patch.object(
                 workflow.disk_ssh, "extract_payload", return_value={}), patch.object(
                 workflow.trustcache, "missing_cdhashes", return_value=[]), patch.object(
                 workflow.ramdisk_deploy, "deploy_fixes", return_value={"complete": True, "total_files": 218}), patch.object(
@@ -99,6 +100,7 @@ class WorkflowTests(unittest.TestCase):
                 workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
                 workflow, "built_inputs", return_value={}), patch.object(
                 workflow, "overlay_inputs", return_value={}), patch.object(
+                workflow, "nano_stub_inputs", return_value={}), patch.object(
                 workflow.disk_ssh, "extract_payload", return_value={}), patch.object(
                 workflow.trustcache, "missing_cdhashes", return_value=[]), patch.object(
                 workflow.ramdisk_deploy, "deploy_fixes", side_effect=[
@@ -108,6 +110,7 @@ class WorkflowTests(unittest.TestCase):
                 workflow.system_deploy, "populate", side_effect=step("volumes")), patch.object(
                 workflow.data_prepare, "prepare", side_effect=step("data")), patch.object(
                 workflow.preboot_prepare, "prepare", side_effect=step("preboot")), patch.object(
+                workflow.nano_stub_deploy, "stage", side_effect=step("nano")), patch.object(
                 workflow.device_fixes, "stage", side_effect=step("resources")), patch.object(
                 workflow.boot_overlays, "stage", side_effect=step("overlays")), patch.object(
                 workflow.role_apply, "apply", side_effect=step("roles")), patch.object(
@@ -115,12 +118,16 @@ class WorkflowTests(unittest.TestCase):
                 workflow.service_state, "reconcile", side_effect=step("services")):
             result = workflow.flash(self.config, loader=Path("loader"), irecovery=Path("irecovery"),
                                     ssh_key=Path("key"), execute=True, maintenance_ready=True)
-        self.assertEqual(order, ["identity", "volumes", "data", "preboot", "resources", "overlays", "roles", "migration", "services"])
+        self.assertEqual(order, ["identity", "volumes", "data", "preboot", "nano", "resources", "overlays", "roles", "migration", "services"])
         expected_stages = (self.root / "xr26-inspector/h11_stage", optional,
                            self.root / "xr26-inspector/timing_stage")
         self.assertEqual(deploy.call_args_list[0].kwargs["stage_dirs"], expected_stages)
         self.assertEqual(deploy.call_args_list[1].kwargs["stage_dirs"], expected_stages)
-        self.assertEqual(fake.commands, ["/sbin/mount_apfs /dev/disk1s12 /mnt10",
+        self.assertEqual(fake.commands, ["/sbin/mount",
+            "/sbin/mount_apfs /dev/disk1s6 /mnt11",
+            "/usr/local/bin/xr26_fastcopy --umount /mnt11",
+            "/sbin/fsck_apfs -q -y /dev/disk1s6",
+            "/sbin/mount_apfs /dev/disk1s12 /mnt10",
             "/usr/local/bin/xr26_fastcopy --umount /mnt10",
             "/sbin/fsck_apfs -q -y /dev/disk1s12"])
         self.assertTrue(result["resumed_over_ssh"])
@@ -152,6 +159,7 @@ class WorkflowTests(unittest.TestCase):
                 workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
                 workflow, "built_inputs", return_value={}), patch.object(
                 workflow, "overlay_inputs", return_value={}), patch.object(
+                workflow, "nano_stub_inputs", return_value={}), patch.object(
                 workflow.disk_ssh, "extract_payload", return_value={}), patch.object(
                 workflow.trustcache, "missing_cdhashes", return_value=[]), patch.object(
                 workflow.ramdisk_deploy, "deploy_fixes", return_value={"complete": True, "total_files": 218}), patch.object(
@@ -199,11 +207,13 @@ class WorkflowTests(unittest.TestCase):
                 workflow.image_mount, "mounted_os", return_value=nullcontext(self.root)), patch.object(
                 workflow.components_build, "build_components"), patch.object(
                 workflow.overlays_build, "build", return_value={"image_provenance": {"manifest_sha384_verified": True}}), patch.object(
+                workflow.nano_stubs_build, "build", return_value={"files": {"BridgeReporting": {}, "NanoBackup": {}}}), patch.object(
                 workflow.asset_stage, "stage_h11_assets", return_value={"count": 210}), patch.object(
                 workflow.timing_assets, "stage_source", return_value={"count": 2}), patch.object(
                 workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
                 workflow, "built_inputs", return_value={}), patch.object(
-                workflow, "overlay_inputs", return_value={}):
+                workflow, "overlay_inputs", return_value={}), patch.object(
+                workflow, "nano_stub_inputs", return_value={}):
             result = workflow.make_custom(config, None, source_dir=self.root, device_source=self.root,
                 ipsw_tool=self.root / "missing-ipsw", image_paths=images)
         self.assertTrue(result["offline_prepared"])

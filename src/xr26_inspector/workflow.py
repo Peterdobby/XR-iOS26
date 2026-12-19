@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 
 from . import (asset_stage, boot, boot_candidate, boot_overlays, bootchain_build, components_build, data_migration, device_fixes, device_tree_build, disk_ssh,
-               image_extract, image_mount, iboot_build, maintenance_candidate, overlays_build, preboot_prepare, ramdisk_deploy,
+               image_extract, image_mount, iboot_build, maintenance_candidate, nano_stub_deploy, nano_stubs_build, overlays_build, preboot_prepare, ramdisk_deploy,
                role_apply, role_helper_build, runtime_build, service_state, system_deploy,
                system_plan, ticketed_candidate, timing_assets, trustcache, boot_transport, source_boot,
                data_prepare)
@@ -38,6 +38,19 @@ def overlay_inputs(root: Path) -> dict[str, Path]:
         path = root / "overlays" / name
         if not path.is_file() or report.get("files", {}).get(name, {}).get("sha256") != sha256(path):
             raise ValueError(f"早期启动产物缺失或与报告不符: {path}")
+        result[name] = path
+    return result
+
+
+def nano_stub_inputs(root: Path) -> dict[str, Path]:
+    """Return the two verified local V53 framework shims."""
+    report = load(root / "nano-stubs/build.json")
+    result = {}
+    for name in nano_stubs_build.FRAMEWORKS:
+        path = root / "nano-stubs" / name
+        if (not path.is_file() or path.is_symlink()
+                or report.get("files", {}).get(name, {}).get("sha256") != sha256(path)):
+            raise ValueError(f"Nano framework build artifact differs from its report: {path}")
         result[name] = path
     return result
 
@@ -101,12 +114,15 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
                                 verifier=verify_mounted_phone_os) as mounted:
         overlay_build = overlays_build.build(mounted, Path(config["phone"]), overlays_build.default_source(),
                                              root / "overlays", force=force)
+        nano_build = nano_stubs_build.build(mounted, Path(config["phone"]), root / "nano-stubs",
+                                           provenance=overlay_build["image_provenance"], force=force)
         timing = timing_assets.stage_source(mounted, Path(config["phone"]), root / "timing_stage",
                                             provenance=overlay_build["image_provenance"])
     plan = system_plan.plan_images(config, {key: selected[key] for key in system_plan.TARGETS},
                                    root / "system-plan.json")
     binaries = built_inputs(root)
     overlays = overlay_inputs(root)
+    nano = nano_stub_inputs(root)
     hashes = {key: entry["sha256"] for key, entry in verified.items()}
     stock_boot = None
     source_chain = None
@@ -162,10 +178,10 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
         private = Path(config["xr"]).parent / "work/ram-tests/private"
         disk_ticket = ticket or _source_ticket(disk_bundle, private)
         ram_ticket = maintenance_ticket or _source_ticket(maintenance_bundle, private)
-        trustcache.build_candidate(disk_bundle / "RestoreTrustCache.bin", {**binaries, **overlays},
+        trustcache.build_candidate(disk_bundle / "RestoreTrustCache.bin", {**binaries, **overlays, **nano},
             root / "trustcache-built-candidate", ipsw_tool, img4_tool, force=force)
         boot_candidate.create_candidate(disk_bundle, root / "trustcache-built-candidate",
-                                        root / "boot-candidate-v59", {**binaries, **overlays})
+                                        root / "boot-candidate-v59", {**binaries, **overlays, **nano})
         ticketed_candidate.finalize_with_ticket(disk_bundle, root / "boot-candidate-v59",
                                                  disk_ticket, img4_tool, allow_fresh=True)
         maintenance_candidate.build_candidate(maintenance_bundle, root / "role-helper/xr26_roleblock",
@@ -178,6 +194,7 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
               "system_plan": plan, "runtime_files": len(runtime_build.SOURCES),
               "component_files": len(components_build.COMPONENTS),
               "assets": assets["count"] + timing["count"],
+              "nano_stub_files": len(nano_build["files"]),
               "overlay_files": len(overlays),
               "boot_candidates_ready": bool(boot_ready),
               "stock_boot_inputs_verified": bool(stock_boot and stock_boot["stock_inputs_verified"]),
@@ -248,10 +265,14 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
                                    prepared=custom.get("system_plan"))
     binaries = built_inputs(root)
     overlays = overlay_inputs(root)
+    nano = nano_stub_inputs(root)
     ssh_payloads = disk_ssh.extract_payload(disk_ssh.default_payload(), root / "source-disk-ssh")
     missing_overlay_hashes = trustcache.missing_cdhashes(disk / "RestoreTrustCache.bin", overlays)
     if missing_overlay_hashes:
         raise ValueError(f"启动 TrustCache 缺少早期启动产物: {missing_overlay_hashes}")
+    missing_nano_hashes = trustcache.missing_cdhashes(disk / "RestoreTrustCache.bin", nano)
+    if missing_nano_hashes:
+        raise ValueError(f"Disk TrustCache lacks V53 Nano framework CDHashes: {missing_nano_hashes}")
     missing_ssh_hashes = trustcache.missing_cdhashes(disk / "RestoreTrustCache.bin", ssh_payloads)
     if missing_ssh_hashes:
         raise ValueError(f"Disk TrustCache lacks signed SSH tools: {missing_ssh_hashes}; rebuild with make-custom or repair-userland")
@@ -311,6 +332,17 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         save(root / "flash-state.json", state)
         _stage_progress(4, len(steps), "Preparing native Preboot")
         preboot_prepare.prepare(remote, maintenance_proof["target"]["ECID"], execute=True)
+        if any(source.startswith("/dev/disk1s") for source, _, _ in
+               system_deploy.parse_mounts(remote.run("/sbin/mount"))):
+            raise ValueError("An internal volume remains mounted before Nano framework staging")
+        remote.run("/sbin/mount_apfs /dev/disk1s6 /mnt11", timeout=120)
+        try:
+            state["nano_stubs"] = nano_stub_deploy.stage(
+                remote, maintenance_proof["target"]["ECID"], nano,
+                disk / "RestoreTrustCache.bin", execute=True)
+        finally:
+            remote.run("/usr/local/bin/xr26_fastcopy --umount /mnt11", timeout=120)
+        remote.run("/sbin/fsck_apfs -q -y /dev/disk1s6", timeout=1200)
         state["completed"].append("prepare_preboot")
         save(root / "flash-state.json", state)
         _stage_progress(5, len(steps), "Staging XR camera and Keychain resources")

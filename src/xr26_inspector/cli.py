@@ -424,7 +424,7 @@ def main(argv=None):
                 boot_status = ("ticketed and ready for preflight" if result["boot_candidates_ready"] else
                                "raw bundles built; a current device ticket is required" if result.get("source_bootchain") else
                                "boot build inputs are missing")
-                print(f"Local build complete: {result['runtime_files']} runtime libraries, {result['component_files']} system components, {result['assets']} A12 assets. Boot candidates: {boot_status}.")
+                print(f"Local build complete: {result['runtime_files']} runtime libraries, {result['component_files']} system components, {result.get('nano_stub_files', 0)} Nano compatibility frameworks, {result['assets']} A12 assets. Boot candidates: {boot_status}.")
                 if action == "full":
                     key = ssh_private_key_path(cfg, args.ssh_key)
                     state = workflow.flash(cfg, loader=args.loader or Path(_which("usbliter8ctl")),
