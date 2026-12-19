@@ -94,6 +94,21 @@ class NanoStubDeployTests(unittest.TestCase):
         self.assertFalse(result["device_write_performed"])
         self.assertFalse(remote.writes)
 
+    def test_known_uuidless_files_are_backed_up_then_replaced(self):
+        old = {name: ("old " + name).encode() for name in deploy.NAMES}
+        hashes = {name: hashlib.sha256(data).hexdigest() for name, data in old.items()}
+        remote = FakeRemote({target(name): old[name] for name in deploy.NAMES},
+                            {f"{deploy.BASE}/{name}.framework" for name in deploy.NAMES})
+        with patch.dict(deploy.LEGACY_NO_UUID_SHA256, hashes):
+            first = self.stage(remote)
+            second = self.stage(remote)
+        for name in deploy.NAMES:
+            self.assertEqual(remote.files[target(name)], SOURCES[name][0])
+            self.assertEqual(remote.files[target(name) + ".xr26-no-uuid"], old[name])
+        self.assertTrue(first["device_write_performed"])
+        self.assertFalse(second["device_write_performed"])
+        self.assertEqual(second["files_reused"], list(deploy.NAMES))
+
     def test_dry_run_reports_missing_files_without_write(self):
         remote = FakeRemote()
         result = self.stage(remote, execute=False)
@@ -151,6 +166,33 @@ class NanoSourceChecks(unittest.TestCase):
                     deploy.subprocess, "check_output", side_effect=output), patch.object(
                     deploy, "missing_cdhashes", return_value=[]):
                 with self.assertRaisesRegex(ValueError, "install name differs"):
+                    deploy._sources(stubs, tc)
+
+    def test_missing_uuid_is_rejected_before_device_use(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            stubs = {}
+            for name in deploy.NAMES:
+                path = root / name
+                path.write_bytes(SOURCES[name][0])
+                stubs[name] = path
+            tc = root / "RestoreTrustCache.bin"
+            tc.write_bytes(b"fixture")
+
+            def output(args, **_):
+                name = Path(args[-1]).name
+                if args[0] == "codesign":
+                    return f"Identifier=org.xr26.compat.{name}\n"
+                if args[0] == "lipo":
+                    return "arm64e\n"
+                if args[0] == "otool" and "-l" in args:
+                    return "Load command 1\n      cmd LC_ID_DYLIB\n"
+                return f"{name}:\n/System/Library/PrivateFrameworks/{name}.framework/{name}\n"
+
+            with patch.object(deploy.subprocess, "run"), patch.object(
+                    deploy.subprocess, "check_output", side_effect=output), patch.object(
+                    deploy, "missing_cdhashes", return_value=[]):
+                with self.assertRaisesRegex(ValueError, "LC_UUID"):
                     deploy._sources(stubs, tc)
 
 

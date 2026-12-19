@@ -19,6 +19,12 @@ PREBOOT_DEVICE = "/dev/disk1s6"
 PREBOOT_MOUNT = "/mnt11"
 BASE = PREBOOT_MOUNT + "/Cryptexes/OS/System/Library/PrivateFrameworks"
 NAMES = ("BridgeReporting", "NanoBackup")
+# Exact files produced by the older source builder with -Wl,-no_uuid. dyld
+# sees these files but refuses to load them, blocking NanoRegistry at launch.
+LEGACY_NO_UUID_SHA256 = {
+    "BridgeReporting": "3567ee11deffa5f79f253df255edafc0af274abdf894f0da10c99b80396f7273",
+    "NanoBackup": "98aa3c7d950ef7c4685ec99acae086e8fc0e48b330e56c162f4ac029e347a6c5",
+}
 
 
 def _sha256(data: bytes) -> str:
@@ -49,6 +55,9 @@ def _sources(stubs: dict[str, Path], tc_bin: Path) -> dict[str, tuple[bytes, str
         reported = subprocess.check_output(["otool", "-D", str(path)], text=True).splitlines()
         if len(reported) < 2 or reported[1].strip() != install_name:
             raise ValueError(f"Nano stub install name differs: {path}")
+        load_commands = subprocess.check_output(["otool", "-l", str(path)], text=True)
+        if len(re.findall(r"(?m)^\s*cmd LC_UUID\s*$", load_commands)) != 1:
+            raise ValueError(f"Nano stub is missing its required LC_UUID: {path}")
         data = path.read_bytes()
         result[name] = data, _sha256(data)
     absent = missing_cdhashes(tc_bin, stubs)
@@ -116,28 +125,34 @@ def stage(remote, expected_ecid: int, stubs: dict[str, Path],
         framework = f"{BASE}/{name}.framework"
         target = framework + "/" + name
         staging = target + ".xr26-staging"
+        backup = target + ".xr26-no-uuid"
         directory_kind = _kind(remote, framework)
         if directory_kind not in {"ABSENT", "DIR"}:
             raise ValueError(f"Nano framework path is not a directory: {framework}")
         target_kind = _kind(remote, target)
         staging_kind = _kind(remote, staging)
-        if target_kind not in {"ABSENT", "FILE"} or staging_kind not in {"ABSENT", "FILE"}:
+        backup_kind = _kind(remote, backup)
+        if (target_kind not in {"ABSENT", "FILE"} or staging_kind not in {"ABSENT", "FILE"}
+                or backup_kind not in {"ABSENT", "FILE"}):
             raise ValueError(f"Nano framework path is symlinked or has unexpected type: {target}")
         data, expected = sources[name]
-        if target_kind == "FILE" and _sha256(_read(remote, target)) != expected:
+        target_hash = _sha256(_read(remote, target)) if target_kind == "FILE" else None
+        if target_hash not in (None, expected, LEGACY_NO_UUID_SHA256[name]):
             raise ValueError(f"Existing Nano framework differs; preserved: {target}")
+        if backup_kind == "FILE" and _sha256(_read(remote, backup)) != LEGACY_NO_UUID_SHA256[name]:
+            raise ValueError(f"Existing Nano framework backup differs; preserved: {backup}")
         if staging_kind == "FILE" and _sha256(_read(remote, staging)) != expected:
             raise ValueError(f"Unknown Nano framework staging file preserved: {staging}")
         planned.append((name, framework, target, staging, data, expected, directory_kind,
-                        target_kind, staging_kind))
+                        target_kind, staging_kind, target_hash, backup, backup_kind))
     result = {"target_ecid": f"{expected_ecid:016X}", "target_device": PREBOOT_DEVICE,
               "files_written": [], "files_reused": [], "metadata_repaired": [],
               "device_write_performed": False, "dry_run": not execute}
     if not execute:
-        result["files_missing"] = [name for name, _, _, _, _, _, _, kind, _ in planned
-                                   if kind == "ABSENT"]
+        result["files_missing"] = [item[0] for item in planned if item[7] == "ABSENT"]
         return result
-    for name, framework, target, staging, data, expected, _, target_kind, staging_kind in planned:
+    for (name, framework, target, staging, data, expected, _, target_kind,
+         staging_kind, target_hash, backup, backup_kind) in planned:
         if _kind(remote, framework) == "ABSENT":
             remote.run(f"/bin/mkdir -p {framework}")
         if _kind(remote, framework) != "DIR":
@@ -145,7 +160,7 @@ def stage(remote, expected_ecid: int, stubs: dict[str, Path],
         if _metadata(remote, BASE, name + ".framework", "dir", execute=True):
             result["metadata_repaired"].append(name + ".framework")
             result["device_write_performed"] = True
-        if target_kind == "FILE":
+        if target_hash == expected:
             result["files_reused"].append(name)
         else:
             if staging_kind == "ABSENT":
@@ -154,6 +169,11 @@ def stage(remote, expected_ecid: int, stubs: dict[str, Path],
                 raise ValueError(f"Nano stub staging readback differs: {staging}")
             _metadata(remote, framework, name + ".xr26-staging", "file",
                       size=len(data), execute=True)
+            if target_hash == LEGACY_NO_UUID_SHA256[name] and backup_kind == "ABSENT":
+                if _sha256(_read(remote, target)) != target_hash:
+                    raise ValueError(f"Legacy Nano framework changed before backup: {target}")
+                remote.run(f"/bin/mv {target} {backup}")
+                result["files_written"].append(name + ".xr26-no-uuid")
             if _kind(remote, target) != "ABSENT":
                 raise ValueError(f"Nano framework target appeared before rename: {target}")
             remote.run(f"/bin/mv {staging} {target}")

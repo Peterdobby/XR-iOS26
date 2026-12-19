@@ -97,6 +97,9 @@ def _verify(binary: Path, name: str) -> None:
                                            text=True).splitlines()[1].strip()
     if install_name != spec["install_name"]:
         raise ValueError(f"Nano stub install name differs: {name}: {install_name}")
+    load_commands = subprocess.check_output(["otool", "-l", str(binary)], text=True)
+    if len(re.findall(r"(?m)^\s*cmd LC_UUID\s*$", load_commands)) != 1:
+        raise ValueError(f"Nano stub is missing its required LC_UUID: {name}")
     if _signed_identifier(binary) != spec["identifier"]:
         raise ValueError(f"Nano stub signed identifier differs: {name}")
     missing = spec["exports"] - _exports(binary)
@@ -119,7 +122,7 @@ def build(mounted_root: Path, phone_ipsw: Path, output_dir: Path, *,
                                   text=True).strip()
     compiler = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "clang", "--version"],
                                        text=True).splitlines()[0]
-    inputs = {"phone_ipsw": str(phone_ipsw.resolve()),
+    inputs = {"builder_version": 2, "phone_ipsw": str(phone_ipsw.resolve()),
               "image_sha384": verified["image_sha384"],
               "sdk": sdk, "compiler": compiler,
               "sources": {name: _sha256(path) for name, path in sources.items()}}
@@ -138,7 +141,7 @@ def build(mounted_root: Path, phone_ipsw: Path, output_dir: Path, *,
                     ["xcrun", "--sdk", "iphoneos", "clang",
                      "-target", "arm64e-apple-ios18.0", "-isysroot", sdk,
                      "-dynamiclib", "-fobjc-arc", "-Os", "-Wall", "-Wextra", "-Werror",
-                     "-Wl,-no_uuid", "-install_name", spec["install_name"],
+                     "-install_name", spec["install_name"],
                      "-framework", "Foundation", str(sources[name]), "-o", str(temporary)],
                     check=True, capture_output=True)
                 temporary.chmod(0o755)

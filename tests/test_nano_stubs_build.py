@@ -36,6 +36,8 @@ class NanoStubsBuildTests(unittest.TestCase):
             if command[0] == "lipo":
                 return "arm64e\n"
             if command[0] == "otool":
+                if "-l" in command:
+                    return "Load command 1\n      cmd LC_UUID\n  cmdsize 24\n"
                 return f"binary:\n{spec['install_name']}\n"
             if command[0] == "codesign":
                 return f"Identifier={spec['identifier']}\n"
@@ -46,6 +48,26 @@ class NanoStubsBuildTests(unittest.TestCase):
         with patch.object(nano_stubs_build.subprocess, "run"), patch.object(
                 nano_stubs_build.subprocess, "check_output", side_effect=output):
             with self.assertRaisesRegex(ValueError, "exports missing"):
+                nano_stubs_build._verify(Path("/nonexistent/BridgeReporting"), name)
+
+    def test_missing_uuid_is_rejected_before_device_staging(self):
+        name = "BridgeReporting"
+        spec = nano_stubs_build.FRAMEWORKS[name]
+
+        def output(command, **_):
+            if command[0] == "lipo":
+                return "arm64e\n"
+            if command[0] == "otool" and "-l" in command:
+                return "Load command 1\n      cmd LC_ID_DYLIB\n"
+            if command[0] == "otool":
+                return f"binary:\n{spec['install_name']}\n"
+            if command[0] == "codesign":
+                return f"Identifier={spec['identifier']}\n"
+            raise AssertionError(command)
+
+        with patch.object(nano_stubs_build.subprocess, "run"), patch.object(
+                nano_stubs_build.subprocess, "check_output", side_effect=output):
+            with self.assertRaisesRegex(ValueError, "LC_UUID"):
                 nano_stubs_build._verify(Path("/nonexistent/BridgeReporting"), name)
 
 
