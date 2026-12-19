@@ -8,6 +8,7 @@ class FakeRemote:
     def __init__(self):
         self.commands = []
         self.files = {}
+        self.native_touch = b"\x30IMG4IM4P" + b"\x00" * 349_970 + b"IM4M"
 
     def run(self, command, data=None, timeout=60):
         self.commands.append(command)
@@ -19,6 +20,8 @@ class FakeRemote:
             return "A" * 96 + "\n"
         if command.startswith("[ -f /mnt10/Keychains/xra1n-keychain.master"):
             return "YES" if "/mnt10/Keychains/xra1n-keychain.master" in self.files else "NO"
+        if command == f"[ -f {device_fixes.SYSTEM_MULTITOUCH} ] && echo YES || echo NO":
+            return "YES" if device_fixes.SYSTEM_MULTITOUCH in self.files else "NO"
         if command.startswith("[ -d /mnt1/"):
             return "NO"
         if "--sync-tree" in command:
@@ -31,6 +34,8 @@ class FakeRemote:
             return b"afpp"
         if path.endswith("/ISP.img4") and path.startswith("/mnt11/"):
             return b"isp"
+        if path.endswith("/Multitouch.img4") and path.startswith("/mnt11/"):
+            return self.native_touch
         return self.files[path]
 
 
@@ -44,6 +49,8 @@ class DeviceFixesTests(unittest.TestCase):
             result = device_fixes.stage(remote, 123, execute=True)
         self.assertTrue(result["camera_resources_ready"])
         self.assertTrue(result["keychain"]["master_generated"])
+        self.assertEqual(result["multitouch"]["sha256"], device_fixes.hashlib.sha256(remote.native_touch).hexdigest())
+        self.assertEqual(remote.files[device_fixes.SYSTEM_MULTITOUCH], remote.native_touch)
         self.assertEqual(len(remote.files["/mnt10/Keychains/xra1n-keychain.master"]), 32)
         self.assertTrue(any("CMCapture.framework/D79" in command and "--sync-tree" in command
                             for command in remote.commands))
@@ -74,6 +81,17 @@ class DeviceFixesTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "missing native camera"):
                 device_fixes.stage(remote, 123, execute=True)
         self.assertNotIn("/mnt10/Keychains/xra1n-keychain.master", remote.files)
+
+    def test_touch_firmware_is_idempotent_and_preserves_conflicting_file(self):
+        remote = FakeRemote()
+        first = device_fixes._stage_multitouch(remote, "A" * 96)
+        second = device_fixes._stage_multitouch(remote, "A" * 96)
+        self.assertFalse(first["reused"])
+        self.assertTrue(second["reused"])
+        self.assertEqual(sum(command.startswith("/bin/cat > ") for command in remote.commands), 1)
+        remote.files[device_fixes.SYSTEM_MULTITOUCH] = b"foreign firmware"
+        with self.assertRaisesRegex(ValueError, "differs from native Preboot"):
+            device_fixes._stage_multitouch(remote, "A" * 96)
 
 
 if __name__ == "__main__":

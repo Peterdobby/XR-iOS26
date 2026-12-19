@@ -14,6 +14,37 @@ NATIVE_AFPP = "/mnt1/System/Library/Isp/afpp/n841/ispane.afpp"
 SYSTEM_CAMERA = "/mnt9/System/Library/PrivateFrameworks/CMCapture.framework"
 SYSTEM_AFPP = "/mnt9/System/Library/Isp/afpp/n841/ispane.afpp"
 SYSTEM_ISP = "/mnt9/usr/standalone/firmware/FUD/ISP.img4"
+SYSTEM_MULTITOUCH = "/mnt9/usr/standalone/firmware/FUD/Multitouch.img4"
+
+
+def _stage_multitouch(remote, active: str) -> dict:
+    """Reuse this XR's signed native touch firmware from its own Preboot."""
+    source = f"/mnt11/{active}/usr/standalone/firmware/FUD/Multitouch.img4"
+    remote.run(f"[ -f {source} ] && [ ! -L {source} ]")
+    payload = remote.run_bytes(f"/bin/cat {source}", timeout=120)
+    if not (300_000 <= len(payload) <= 500_000 and b"IMG4" in payload[:32]
+            and b"IM4P" in payload[:64] and b"IM4M" in payload[-20_000:]):
+        raise ValueError("Native XR Preboot Multitouch IMG4 is incomplete")
+    remote.run(f"[ ! -L {SYSTEM_MULTITOUCH} ]")
+    present = remote.run(f"[ -f {SYSTEM_MULTITOUCH} ] && echo YES || echo NO").strip()
+    if present not in {"YES", "NO"}:
+        raise ValueError("Cannot inspect XR26 Multitouch firmware")
+    if present == "YES":
+        if remote.run_bytes(f"/bin/cat {SYSTEM_MULTITOUCH}", timeout=120) != payload:
+            raise ValueError("Existing XR26 Multitouch firmware differs from native Preboot")
+    else:
+        remote.run(f"/bin/cat > {SYSTEM_MULTITOUCH}", payload, timeout=120)
+    spec = (". type=dir\n"
+            f"  Multitouch.img4 type=file uid=0 gid=0 mode=0644 size={len(payload)}\n"
+            "..\n").encode()
+    parent = SYSTEM_MULTITOUCH.rsplit("/", 1)[0]
+    remote.run(f"/usr/sbin/mtree -U -e -p {parent} >/dev/null", spec)
+    if remote.run(f"/usr/sbin/mtree -e -p {parent}", spec).strip():
+        raise ValueError("XR26 Multitouch firmware metadata differs")
+    if remote.run_bytes(f"/bin/cat {SYSTEM_MULTITOUCH}", timeout=120) != payload:
+        raise ValueError("XR26 Multitouch firmware readback differs")
+    return {"source": source, "sha256": hashlib.sha256(payload).hexdigest(),
+            "bytes": len(payload), "reused": present == "YES"}
 
 
 def _copy_tree(remote, source: str, destination: str) -> None:
@@ -136,12 +167,14 @@ def stage(remote, expected_ecid: int, *, execute: bool = False) -> dict:
         remote.run(f"/bin/cat > {SYSTEM_ISP}", isp)
         if remote.run_bytes(f"/bin/cat {SYSTEM_AFPP}") != afpp or remote.run_bytes(f"/bin/cat {SYSTEM_ISP}", timeout=120) != isp:
             raise ValueError("XR ISP 资源回读不符")
+        touch = _stage_multitouch(remote, active)
         remote.run(f"[ -f {SYSTEM_CAMERA}/D79/AVCaptureSession.plist ] && "
                    f"[ -f {SYSTEM_CAMERA}/D79/CameraSetup.plist ]")
         keychain = _initialize_keychain(remote)
         enabled = _enable_camera_services(remote)
         result.update(device_write_performed=True, camera_resources_ready=True,
                       isp_sha256=hashlib.sha256(isp).hexdigest(), keychain=keychain,
+                      multitouch=touch,
                       camera_service_plists_updated=enabled)
     finally:
         for mount in reversed(mounted):
