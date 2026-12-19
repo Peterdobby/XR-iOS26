@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import (asset_stage, boot, boot_candidate, boot_overlays, bootchain_build, components_build, data_migration, device_fixes, device_tree_build, disk_ssh,
                image_extract, image_mount, iboot_build, maintenance_candidate, nano_stub_deploy, nano_stubs_build, overlays_build, preboot_prepare, ramdisk_deploy,
-               role_apply, role_helper_build, runtime_build, service_state, system_deploy,
+               receive_build, role_apply, role_helper_build, runtime_build, service_state, system_deploy,
                system_plan, ticketed_candidate, timing_assets, trustcache, boot_transport, source_boot,
                data_prepare)
 from .config import load, save
@@ -98,6 +98,7 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
     runtime_build.build_runtime(source_dir, root / "runtime",
         ipsw_hashes={key: entry["sha256"] for key, entry in verified.items()}, force=force)
     helper = role_helper_build.build_helper(device_source, root / "role-helper", force=force)
+    receiver = receive_build.build(device_source, root / "disk-receiver", force=force)
     selected = {}
     supplied = image_paths or {}
     for kind in ("ipad-os", "phone-os", "ipad-system", "phone-app"):
@@ -136,7 +137,8 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
         if public_key and public_key.is_file() and payload.is_file():
             source_chain = bootchain_build.build_source_bundles(
                 config, root, ipsw_tool, img4_tool, root / "role-helper/xr26_roleblock",
-                overlays, payload, public_key, force=force)
+                overlays, payload, public_key, receiver=root / "disk-receiver/xr26_receive",
+                force=force)
             disk_raw = Path(source_chain["disk"])
             maint_raw = Path(source_chain["maintenance"])
             disk_ticket = ticket
@@ -178,10 +180,12 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
         private = Path(config["xr"]).parent / "work/ram-tests/private"
         disk_ticket = ticket or _source_ticket(disk_bundle, private)
         ram_ticket = maintenance_ticket or _source_ticket(maintenance_bundle, private)
-        trustcache.build_candidate(disk_bundle / "RestoreTrustCache.bin", {**binaries, **overlays, **nano},
+        trusted_disk_files = {**binaries, **overlays, **nano,
+                              "xr26_receive": root / "disk-receiver/xr26_receive"}
+        trustcache.build_candidate(disk_bundle / "RestoreTrustCache.bin", trusted_disk_files,
             root / "trustcache-built-candidate", ipsw_tool, img4_tool, force=force)
         boot_candidate.create_candidate(disk_bundle, root / "trustcache-built-candidate",
-                                        root / "boot-candidate-v59", {**binaries, **overlays, **nano})
+                                        root / "boot-candidate-v59", trusted_disk_files)
         ticketed_candidate.finalize_with_ticket(disk_bundle, root / "boot-candidate-v59",
                                                  disk_ticket, img4_tool, allow_fresh=True)
         maintenance_candidate.build_candidate(maintenance_bundle, root / "role-helper/xr26_roleblock",
@@ -208,6 +212,7 @@ def make_custom(config: dict, log, *, source_dir: Path, device_source: Path,
                                  "maintenance": str(maintenance_bundle) if maintenance_bundle else None},
               "ticket_sha256": report_ticket_sha if boot_ready else None,
               "role_helper_sha256": helper["sha256"],
+              "disk_receiver_sha256": receiver["sha256"],
               "offline_prepared": True, "device_tested": False, "boot_result": "unknown"}
     save(root / "make-custom.json", report)
     return report
@@ -350,9 +355,11 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         state["completed"].append("stage_xr_resources")
         save(root / "flash-state.json", state)
         _stage_progress(6, len(steps), "Staging early boot overlays and wireless files")
+        disk_receiver = root / "disk-receiver/xr26_receive"
         boot_overlays.stage(remote, maintenance_proof["target"]["ECID"], overlays, execute=True,
                             disk_ssh_payloads=ssh_payloads, ssh_key=ssh_key,
-                            trustcache_bin=disk / "RestoreTrustCache.bin")
+                            trustcache_bin=disk / "RestoreTrustCache.bin",
+                            disk_receiver=disk_receiver if disk_receiver.is_file() else None)
         state["completed"].append("stage_boot_overlays")
         save(root / "flash-state.json", state)
         _stage_progress(7, len(steps), "Applying APFS Data roles")

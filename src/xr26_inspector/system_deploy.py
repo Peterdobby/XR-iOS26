@@ -106,16 +106,20 @@ def ensure_mounted(remote, device: str, mount: str, *, readonly: bool = False,
 
 
 class USBRemote:
-    def __init__(self, key: Path, port: int = 2223, *, verify_transfers: bool = True):
+    def __init__(self, key: Path, port: int = 2223, *, verify_transfers: bool = True,
+                 udid: str | None = None):
         if not key.is_file():
             raise FileNotFoundError(key)
+        if udid is not None and not re.fullmatch(r"[A-Za-z0-9-]{8,64}", udid):
+            raise ValueError("Invalid explicit USB device UDID")
         self.port = port
+        self.udid = udid
         self.options = build_ssh_opts(key, port)
         self.proxy = None
         self.verify_transfers = verify_transfers
 
     def __enter__(self):
-        udid = select_usbmux_device()
+        udid = self.udid or select_usbmux_device()
         self.proxy = subprocess.Popen(["iproxy", "-u", udid, f"{self.port}:22"],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         last_error = "no SSH response"
@@ -157,6 +161,22 @@ class USBRemote:
             raise RuntimeError(f"维护环境命令失败 ({process.returncode}): {command}\n"
                                + process.stderr.decode(errors="replace"))
         return process.stdout.decode(errors="replace")
+
+    def run_file(self, command: str, source: Path, *, timeout: int = 600) -> str:
+        """Stream a local file to an SSH command without loading it into memory."""
+        with source.open("rb") as stream:
+            process = subprocess.run(["ssh", *self.options, command], stdin=stream,
+                                     capture_output=True, timeout=timeout)
+        if process.returncode:
+            raise RuntimeError(f"USB SSH file transfer failed ({process.returncode}): {command}\n"
+                               + process.stderr.decode(errors="replace"))
+        return process.stdout.decode(errors="replace")
+
+    def write_verified(self, source: Path, basename: str, *,
+                       expected_old_sha256: str | None = None, timeout: int = 600) -> dict:
+        from .disk_transfer import write_verified
+        return write_verified(self, source, basename,
+                              expected_old_sha256=expected_old_sha256, timeout=timeout)
 
     def run_streamed(self, command: str, *, timeout: int = 7200,
                      heartbeat_interval: float = 15) -> str:

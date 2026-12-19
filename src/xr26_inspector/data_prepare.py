@@ -12,6 +12,13 @@ DATA_DEVICE = "/dev/disk1s12"
 DATA_MOUNT = "/mnt10"
 SYSTEM_MOUNT = "/mnt9"
 
+# The official 23A355 OS image has /private/var owned by mobile:staff with
+# mode 0755.  fastcopy --sync-tree attempts to copy the source directory's
+# metadata to the destination root, but its chown/chmod calls currently ignore
+# errors.  Verify the result explicitly.  A root that UID 501 cannot traverse
+# prevents preferences, caches and the first user session from opening.
+DATA_ROOT_SPEC = b". type=dir uid=501 gid=20 mode=0755\n..\n"
+
 # These directories are created by Apple's first Data initialization on a
 # restored device.  The official OS image only contains a sparse /private/var
 # skeleton, so a freshly seeded XR26-Data must create them before UMD_INIT.
@@ -30,6 +37,22 @@ BOOTSTRAP_DIRECTORIES = (
 
 def _roles(remote) -> dict[str, dict]:
     return {item["name"]: item for item in ContainerReader(remote.read_block).volumes()}
+
+
+def _ensure_data_root_metadata(remote) -> bool:
+    """Give the mounted Data root the metadata of official /private/var.
+
+    This only changes the root inode, never its children.  It is safe to call
+    again on an already seeded volume and reports whether a repair was needed.
+    """
+    remote.run(f"[ -d {DATA_MOUNT} ] && [ ! -L {DATA_MOUNT} ]")
+    check = f'/usr/sbin/mtree -e -p {DATA_MOUNT} || [ "$?" -eq 2 ]'
+    if not remote.run(check, DATA_ROOT_SPEC).strip():
+        return False
+    remote.run(f"/usr/sbin/mtree -U -e -p {DATA_MOUNT} >/dev/null", DATA_ROOT_SPEC)
+    if remote.run(check, DATA_ROOT_SPEC).strip():
+        raise ValueError("XR26-Data root metadata differs from official /private/var")
+    return True
 
 
 def _ensure_bootstrap_directories(remote) -> dict:
@@ -144,6 +167,7 @@ def prepare(remote, expected_ecid: int, *, execute: bool = False) -> dict:
             raise ValueError("已有 XR26-Data 卷缺少断点标记，拒绝覆盖")
         layout = {"directories": [item[0] for item in BOOTSTRAP_DIRECTORIES],
                   "changed": [], "persona_files_generated_on_device": False}
+        root_metadata_changed = False
         if not skip_copy:
             remote.run(f"/bin/cat > {marker}", (json.dumps({**desired, "state": "in_progress"}) + "\n").encode())
             source = remote.run(f"if [ -d {SYSTEM_MOUNT}/private/var_template ]; then echo var_template; "
@@ -154,13 +178,16 @@ def prepare(remote, expected_ecid: int, *, execute: bool = False) -> dict:
                                 f"{SYSTEM_MOUNT}/private/{source} {DATA_MOUNT}", timeout=7200)
             if not re.search(r"\berrors=0\b", copied):
                 raise ValueError("XR26-Data 同步未报告零错误")
+            root_metadata_changed = _ensure_data_root_metadata(remote)
             layout = _ensure_bootstrap_directories(remote)
             remote.run(f"/bin/cat > {marker}", (json.dumps(desired) + "\n").encode())
             result.update(device_write_performed=True, data_seeded=True, reused=False,
                           source=source, copy_result=copied.strip()[:240])
         else:
+            root_metadata_changed = _ensure_data_root_metadata(remote)
             layout = _ensure_bootstrap_directories(remote)
-            result["device_write_performed"] |= bool(layout["changed"])
+            result["device_write_performed"] |= root_metadata_changed or bool(layout["changed"])
+        layout["root_metadata_changed"] = root_metadata_changed
         result["data_bootstrap_layout"] = layout
     finally:
         for mount in reversed(mounted):
@@ -197,8 +224,10 @@ def repair_existing_layout(remote, expected_ecid: int, *, execute: bool = False)
         raise ValueError("An internal APFS volume is already mounted")
     remote.run(f"/sbin/mount_apfs {DATA_DEVICE} {DATA_MOUNT}", timeout=120)
     try:
+        root_metadata_changed = _ensure_data_root_metadata(remote)
         layout = _ensure_bootstrap_directories(remote)
-        result.update(device_write_performed=bool(layout["changed"]),
+        layout["root_metadata_changed"] = root_metadata_changed
+        result.update(device_write_performed=root_metadata_changed or bool(layout["changed"]),
                       data_bootstrap_layout=layout)
     finally:
         remote.run(f"/usr/local/bin/xr26_fastcopy --umount {DATA_MOUNT}", timeout=120)

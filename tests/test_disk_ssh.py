@@ -118,6 +118,22 @@ class DiskSSHTests(unittest.TestCase):
         for name in disk_ssh.BINARIES:
             self.assertEqual(remote.files["/mnt9/" + name], payloads[name].read_bytes())
 
+    def test_staging_also_installs_source_built_data_receiver(self):
+        payloads = self.payloads()
+        receiver = self.root / "xr26_receive"
+        receiver.write_bytes(b"signed receiver fixture")
+        tc = self.root / "tc.bin"
+        tc.write_bytes(b"fixture")
+        remote = StageRemote()
+        with patch.object(disk_ssh, "missing_cdhashes", return_value=[]), patch.object(
+                disk_ssh, "rsa_authorized_key", return_value=b"ssh-rsa AAAAownfixture\n"), patch.object(
+                disk_ssh, "get_cdhash", return_value=b"\x11" * 20), patch.object(
+                disk_ssh.subprocess, "run"), patch("xr26_inspector.role_apply.verify_identity"):
+            result = disk_ssh.stage(remote, 123, self.root / "key", payloads, tc,
+                                    receiver=receiver)
+        self.assertIn(disk_ssh.RECEIVER, result["files_written"])
+        self.assertEqual(remote.files["/mnt9/" + disk_ssh.RECEIVER], receiver.read_bytes())
+
     def test_mismatched_trustcache_or_mount_blocks_before_device_file_writes(self):
         payloads = self.payloads()
         tc = self.root / "tc.bin"

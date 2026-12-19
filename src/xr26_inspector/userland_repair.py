@@ -35,7 +35,12 @@ def repair(config: dict, ssh_key: Path, ipsw_tool: Path, img4_tool: Path,
         return state
 
     print("Refreshing only the disk TrustCache and raw boot source for signed SSH tools", flush=True)
-    updated = disk_ssh.refresh_existing_disk_candidate(root, ipsw_tool, img4_tool)
+    receiver_path = root / "disk-receiver/xr26_receive"
+    receiver = receiver_path if receiver_path.is_file() else None
+    extras = {disk_ssh.RECEIVER: receiver} if receiver is not None else None
+    updated = disk_ssh.refresh_existing_disk_candidate(
+        root, ipsw_tool, img4_tool, additional_binaries=extras) if extras else \
+        disk_ssh.refresh_existing_disk_candidate(root, ipsw_tool, img4_tool)
     payloads = {name: Path(path) for name, path in updated["disk_ssh_binaries"].items()}
     trustcache = raw / "RestoreTrustCache.bin"
     with system_deploy.USBRemote(ssh_key, verify_transfers=False) as remote:
@@ -59,7 +64,7 @@ def repair(config: dict, ssh_key: Path, ipsw_tool: Path, img4_tool: Path,
         try:
             print("Staging signed SSH tools and generating a device host key", flush=True)
             ssh_result = disk_ssh.stage(remote, proof["target"]["ECID"], ssh_key,
-                                        payloads, trustcache)
+                                        payloads, trustcache, receiver=receiver)
             state["disk_ssh"] = ssh_result
             state["device_write_performed"] |= bool(ssh_result["files_written"])
             save(root / "userland-repair-state.json", state)

@@ -19,6 +19,7 @@ from .ramdisk_build import SSH_TAR_SHA256
 from .trustcache import get_cdhash, missing_cdhashes
 
 BINARIES = ("bin/sh", "usr/local/bin/dropbear", "usr/local/bin/dropbearkey")
+RECEIVER = "usr/local/bin/xr26_receive"
 HOST_KEY = "/mnt9/private/etc/dropbear/dropbear_rsa_host_key"
 AUTHORIZED_KEYS = "/mnt9/private/etc/xr26_authorized_keys"
 
@@ -45,6 +46,15 @@ def _validated_payloads(payloads: dict[str, Path], tc_bin: Path) -> None:
     missing = missing_cdhashes(tc_bin, payloads)
     if missing:
         raise ValueError(f"Disk TrustCache lacks SSH binaries: {missing}")
+
+
+def _validated_receiver(receiver: Path, tc_bin: Path) -> None:
+    if not receiver.is_file() or receiver.is_symlink():
+        raise FileNotFoundError(f"Missing source-built disk receiver: {receiver}")
+    subprocess.run(["codesign", "--verify", "--strict", str(receiver)], check=True,
+                   capture_output=True)
+    if missing_cdhashes(tc_bin, {RECEIVER: receiver}):
+        raise ValueError("Disk TrustCache lacks source-built disk receiver")
 
 
 def extract_payload(archive: Path, output: Path) -> dict[str, Path]:
@@ -116,12 +126,15 @@ def _write_verified(remote, destination: str, data: bytes, mode: str) -> bool:
     return not same
 
 
-def stage(remote, expected_ecid: int, ssh_key: Path, payloads: dict[str, Path], tc_bin: Path) -> dict:
+def stage(remote, expected_ecid: int, ssh_key: Path, payloads: dict[str, Path], tc_bin: Path,
+          *, receiver: Path | None = None) -> dict:
     """Write SSH files to an already mounted /mnt9, preserving any host key."""
     from .role_apply import verify_identity
     from .system_deploy import parse_mounts
 
     _validated_payloads(payloads, tc_bin)
+    if receiver is not None:
+        _validated_receiver(receiver, tc_bin)
     authorized = rsa_authorized_key(ssh_key)
     verify_identity(remote, expected_ecid)
     mounts = [(source, options) for source, mount, options in parse_mounts(remote.run("/sbin/mount"))
@@ -129,7 +142,8 @@ def stage(remote, expected_ecid: int, ssh_key: Path, payloads: dict[str, Path], 
     if len(mounts) != 1 or mounts[0][0] != "/dev/disk1s9" or {"ro", "read-only"} & mounts[0][1]:
         raise ValueError("XR26-System must be mounted writable at /mnt9 before disk SSH staging")
     remote.run("for p in /mnt9/bin /mnt9/bin/sh /mnt9/usr /mnt9/usr/local /mnt9/usr/local/bin "
-               "/mnt9/usr/local/bin/dropbear /mnt9/usr/local/bin/dropbearkey /mnt9/private "
+               "/mnt9/usr/local/bin/dropbear /mnt9/usr/local/bin/dropbearkey "
+               "/mnt9/usr/local/bin/xr26_receive /mnt9/private "
                "/mnt9/private/etc /mnt9/private/etc/dropbear /mnt9/private/etc/dropbear/dropbear_rsa_host_key "
                "/mnt9/private/etc/xr26_authorized_keys /mnt9/private/etc/shells; do "
                "[ ! -L \"$p\" ] || exit 1; done")
@@ -143,6 +157,9 @@ def stage(remote, expected_ecid: int, ssh_key: Path, payloads: dict[str, Path], 
         target = "/mnt9/" + name
         if _write_verified(remote, target, data, "0755"):
             writes.append(name)
+    if receiver is not None and _write_verified(remote, "/mnt9/" + RECEIVER,
+                                                receiver.read_bytes(), "0755"):
+        writes.append(RECEIVER)
     if _write_verified(remote, AUTHORIZED_KEYS, authorized, "0600"):
         writes.append("private/etc/xr26_authorized_keys")
     shells = "/mnt9/private/etc/shells"

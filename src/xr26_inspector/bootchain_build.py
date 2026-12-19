@@ -15,7 +15,7 @@ from .boot import MUTABLE_BUNDLE_REPORTS, validate_bundle
 from .config import load, save
 from .source_boot import digest
 from .ticket_meta import inspect_ticket
-from .trustcache import get_cdhash, pack_im4p
+from .trustcache import get_cdhash, missing_cdhashes, pack_im4p
 from .trustcache_v1 import code_directory_hashes, update_v1
 
 DISK_CONTAINERS = (
@@ -161,7 +161,7 @@ def _source_files(root: Path, role: str) -> dict[str, Path]:
 
 def build_source_bundles(config: dict, root: Path, ipsw_tool: Path, img4_tool: Path,
                          helper: Path, overlays: dict[str, Path], ssh_payload: Path,
-                         ssh_public_key: Path, *, force: bool = False) -> dict:
+                         ssh_public_key: Path, *, receiver: Path, force: bool = False) -> dict:
     """Build both raw source bundles using only the three local IPSWs and repo sources."""
     stock = root / "stock-boot-inputs"
     verified = load(root / "verified.json")
@@ -178,7 +178,11 @@ def build_source_bundles(config: dict, root: Path, ipsw_tool: Path, img4_tool: P
     ramdisk_build.build(stock / "ipad/RestoreRamDisk.raw", helper, ssh_payload, ssh_public_key,
                         root / "source-maint-ramdisk", ipsw_tool, img4_tool, force=force)
     ssh_bins = disk_ssh.extract_payload(ssh_payload, root / "source-disk-ssh")
-    disk_bins = {**overlays, **ssh_bins}
+    if not receiver.is_file() or receiver.is_symlink():
+        raise FileNotFoundError(f"Missing source-built disk receiver: {receiver}")
+    subprocess.run(["codesign", "--verify", "--strict", str(receiver)], check=True,
+                   capture_output=True)
+    disk_bins = {**overlays, **ssh_bins, "usr/local/bin/xr26_receive": receiver}
     for name in ("BridgeReporting", "NanoBackup"):
         path = root / "nano-stubs" / name
         if not path.is_file() or path.is_symlink():
@@ -189,9 +193,17 @@ def build_source_bundles(config: dict, root: Path, ipsw_tool: Path, img4_tool: P
                  root / "components/securityd.patched", root / "components/coreauthd.patched",
                  root / "components/PosterBoard.patched", root / "components/cameracaptured.patched"):
         disk_bins[path.name] = path
-    _merge_v2((stock / "phone/StaticTrustCache.raw", stock / "ipad/Cryptex1_SystemTrustCache.raw",
-               stock / "phone/Cryptex1_AppTrustCache.raw"), disk_bins,
-              root / "source-disk-tc/RestoreTrustCache.bin", ipsw_tool, img4_tool)
+    disk_tc = root / "source-disk-tc/RestoreTrustCache.bin"
+    disk_tc_report = _merge_v2(
+        (stock / "phone/StaticTrustCache.raw", stock / "ipad/Cryptex1_SystemTrustCache.raw",
+         stock / "phone/Cryptex1_AppTrustCache.raw"), disk_bins, disk_tc,
+        ipsw_tool, img4_tool)
+    # A stale source bundle can otherwise boot far enough to enumerate USB
+    # while AMFI rejects PosterBoard/securityd and leaves the UI incomplete.
+    # Stop the offline build before it produces such a candidate.
+    missing = missing_cdhashes(disk_tc, disk_bins)
+    if missing:
+        raise ValueError(f"Disk TrustCache is incomplete after merge: {missing}")
     # The iPad RestoreTrustCache is v1 and is the correct stock base for md0.
     maint_tc = root / "source-maint-tc/RestoreTrustCache.bin"
     maint_tc.parent.mkdir(parents=True, exist_ok=True)
@@ -209,7 +221,9 @@ def build_source_bundles(config: dict, root: Path, ipsw_tool: Path, img4_tool: P
                 raise FileNotFoundError(source)
             _copy(source, folder, name)
     disk_report = _write_bundle(disk_dir, "xr26-source-disk", {"boot_mode": "disk",
-        "input_ipsw_sha256": source_boot_hashes, "candidate_type": "A12 donor kernel + XR native boot metadata"})
+        "input_ipsw_sha256": source_boot_hashes,
+        "candidate_type": "A12 donor kernel + XR native boot metadata",
+        "trustcache": disk_tc_report})
     maint_report = _write_bundle(maint_dir, "xr26-source-maintenance", {"boot_mode": "maintenance",
         "input_ipsw_sha256": source_boot_hashes, "candidate_type": "A12 SSH maintenance ramdisk"})
     return {"disk": str(disk_dir), "maintenance": str(maint_dir),

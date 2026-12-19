@@ -793,12 +793,15 @@ def main(argv=None):
                     raise ValueError(f"Boot TrustCache lacks early boot files: {missing}")
                 ssh_payloads = disk_ssh.extract_payload(disk_ssh.default_payload(), root / "source-disk-ssh")
                 disk_ssh._validated_payloads(ssh_payloads, root / "boot-candidate-v59/RestoreTrustCache.bin")
+                receiver_path = root / "disk-receiver/xr26_receive"
+                receiver = receiver_path if receiver_path.is_file() else None
                 key = ssh_private_key_path(cfg, args.ssh_key)
                 do_exec = args.execute or (menu and ask_yes("Install early boot overlays and XR wireless firmware?"))
                 with system_deploy.USBRemote(key) as remote:
                     result = boot_overlays.stage(remote, proof["target"]["ECID"], overlays, execute=do_exec,
                         disk_ssh_payloads=ssh_payloads, ssh_key=key,
-                        trustcache_bin=root / "boot-candidate-v59/RestoreTrustCache.bin")
+                        trustcache_bin=root / "boot-candidate-v59/RestoreTrustCache.bin",
+                        disk_receiver=receiver)
                 save(root / "boot-overlays-result.json", result)
                 print(f"Early boot files {'written and read back' if result['device_write_performed'] else 'checked read-only'}.")
             elif action == "adopt":

@@ -204,6 +204,7 @@ class WorkflowTests(unittest.TestCase):
         with patch.object(workflow, "audit", return_value=verified), patch.object(
                 workflow.runtime_build, "build_runtime"), patch.object(
                 workflow.role_helper_build, "build_helper", return_value={"sha256": "helper"}), patch.object(
+                workflow.receive_build, "build", return_value={"sha256": "receiver"}), patch.object(
                 workflow.image_mount, "mounted_os", return_value=nullcontext(self.root)), patch.object(
                 workflow.components_build, "build_components"), patch.object(
                 workflow.overlays_build, "build", return_value={"image_provenance": {"manifest_sha384_verified": True}}), patch.object(

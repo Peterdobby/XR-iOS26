@@ -25,18 +25,22 @@ def _copy_tree(remote, source: str, target: str) -> None:
 
 def stage(remote, expected_ecid: int, binaries: dict[str, Path], *, execute: bool = False,
           disk_ssh_payloads: dict[str, Path] | None = None, ssh_key: Path | None = None,
-          trustcache_bin: Path | None = None) -> dict:
+          trustcache_bin: Path | None = None, disk_receiver: Path | None = None) -> dict:
     verify_identity(remote, expected_ecid)
     volumes, _ = _layout(remote)
     if volumes.get("System") != "/dev/disk1s1" or volumes.get("XR26-System") != EXPECTED_DEVICES["XR26-System"]:
         raise ValueError("原生和 XR26 System 卷位置不符")
     if set(binaries) != set(TARGETS) or any(not path.is_file() for path in binaries.values()):
         raise ValueError("缺少 mount 或 usermanagerd 构建产物")
+    if disk_receiver is not None and disk_ssh_payloads is None:
+        raise ValueError("Disk receiver staging requires disk SSH payloads")
     expected = {name: _sha256(path.read_bytes()) for name, path in binaries.items()}
     if disk_ssh_payloads is not None:
         if ssh_key is None or trustcache_bin is None:
             raise ValueError("Disk SSH staging requires an SSH key and disk TrustCache")
         disk_ssh._validated_payloads(disk_ssh_payloads, trustcache_bin)
+        if disk_receiver is not None:
+            disk_ssh._validated_receiver(disk_receiver, trustcache_bin)
         disk_ssh.rsa_authorized_key(ssh_key)
     result = {"device_ecid_verified": True, "binaries_sha256": expected,
               "device_write_performed": False}
@@ -70,7 +74,8 @@ def stage(remote, expected_ecid: int, binaries: dict[str, Path], *, execute: boo
             _copy_tree(remote, "/mnt1/" + bluetooth, "/mnt9/" + bluetooth)
         if disk_ssh_payloads is not None:
             result["disk_ssh"] = disk_ssh.stage(remote, expected_ecid, ssh_key,
-                                                 disk_ssh_payloads, trustcache_bin)
+                                                 disk_ssh_payloads, trustcache_bin,
+                                                 receiver=disk_receiver)
         result.update(device_write_performed=True, wifi_from_native_system=True)
     finally:
         for mount in reversed(mounted):
