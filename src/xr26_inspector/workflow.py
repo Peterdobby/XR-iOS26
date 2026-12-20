@@ -364,7 +364,7 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         remote.run("/sbin/fsck_apfs -q -y /dev/disk1s6", timeout=1200)
         state["completed"].append("prepare_preboot")
         save(root / "flash-state.json", state)
-        _stage_progress(6, len(steps), "Staging XR camera and Keychain resources")
+        _stage_progress(6, len(steps), "Staging XR camera, audio, and Keychain resources")
         device_fixes.stage(remote, maintenance_proof["target"]["ECID"], execute=True)
         state["completed"].append("stage_xr_resources")
         save(root / "flash-state.json", state)

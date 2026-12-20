@@ -6,6 +6,7 @@ import os
 import plistlib
 import re
 
+from . import audio_tunings
 from .role_apply import verify_identity
 from .system_deploy import EXPECTED_DEVICES, _layout
 
@@ -170,10 +171,12 @@ def stage(remote, expected_ecid: int, *, execute: bool = False) -> dict:
         touch = _stage_multitouch(remote, active)
         remote.run(f"[ -f {SYSTEM_CAMERA}/D79/AVCaptureSession.plist ] && "
                    f"[ -f {SYSTEM_CAMERA}/D79/CameraSetup.plist ]")
+        audio = audio_tunings.stage(remote)
         keychain = _initialize_keychain(remote)
         enabled = _enable_camera_services(remote)
         result.update(device_write_performed=True, camera_resources_ready=True,
                       isp_sha256=hashlib.sha256(isp).hexdigest(), keychain=keychain,
+                      audio_tunings=audio,
                       multitouch=touch,
                       camera_service_plists_updated=enabled)
     finally:

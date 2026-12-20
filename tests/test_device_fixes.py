@@ -45,9 +45,12 @@ class DeviceFixesTests(unittest.TestCase):
         volumes = {"System": "/dev/disk1s1", "Preboot": "/dev/disk1s6",
                    "XR26-System": "/dev/disk1s9", "XR26-Data": "/dev/disk1s12"}
         with patch.object(device_fixes, "verify_identity"), patch.object(
-                device_fixes, "_layout", return_value=(volumes, {})):
+                device_fixes, "_layout", return_value=(volumes, {})), patch.object(
+                device_fixes.audio_tunings, "stage", return_value={"alias_created": 4}) as audio_stage:
             result = device_fixes.stage(remote, 123, execute=True)
+        audio_stage.assert_called_once_with(remote)
         self.assertTrue(result["camera_resources_ready"])
+        self.assertEqual(result["audio_tunings"]["alias_created"], 4)
         self.assertTrue(result["keychain"]["master_generated"])
         self.assertEqual(result["multitouch"]["sha256"], device_fixes.hashlib.sha256(remote.native_touch).hexdigest())
         self.assertEqual(remote.files[device_fixes.SYSTEM_MULTITOUCH], remote.native_touch)
@@ -55,6 +58,20 @@ class DeviceFixesTests(unittest.TestCase):
         self.assertTrue(any("CMCapture.framework/D79" in command and "--sync-tree" in command
                             for command in remote.commands))
         self.assertTrue(any("--umount /mnt11" in command for command in remote.commands))
+
+    def test_execute_stage_includes_audio_routing_resources(self):
+        remote = FakeRemote()
+        volumes = {"System": "/dev/disk1s1", "Preboot": "/dev/disk1s6",
+                   "XR26-System": "/dev/disk1s9", "XR26-Data": "/dev/disk1s12"}
+        with patch.object(device_fixes, "verify_identity"), patch.object(
+                device_fixes, "_layout", return_value=(volumes, {})), patch.object(
+                device_fixes, "_stage_multitouch", return_value={"sha256": "test"}), patch.object(
+                device_fixes, "_initialize_keychain", return_value={}), patch.object(
+                device_fixes, "_enable_camera_services", return_value=[]), patch.object(
+                device_fixes.audio_tunings, "stage", return_value={"aliases": 215}) as audio_stage:
+            result = device_fixes.stage(remote, 123, execute=True)
+        audio_stage.assert_called_once_with(remote)
+        self.assertEqual(result["audio_tunings"]["aliases"], 215)
 
     def test_read_only_stage_does_not_mount_or_write(self):
         remote = FakeRemote()

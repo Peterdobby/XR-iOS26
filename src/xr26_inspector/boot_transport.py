@@ -29,6 +29,7 @@ DISK_SEQUENCE = (
     ("ANE.img4", "firmware"),
     ("SIO.img4", "firmware"),
     ("ISP.img4", "firmware"),
+    ("AOP.img4", "firmware"),
     ("DeviceTree.img4", "devicetree"),
     ("SEP.img4", "rsepfirmware"),
     ("KernelCache.img4", "bootx"),

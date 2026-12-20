@@ -1,10 +1,9 @@
-"""Rebuild the reviewed XR26 A12 kernel from the selected 23A355 IPSWs.
+"""Rebuild the reviewed XR26 audio kernel from the selected local IPSWs.
 
 The builder starts with the iPad A12 kernel, applies the small compatibility
-patch set recorded in the hardware-tested baseline, relocates the XR display
-KEXTs from the iPhone 11 kernel, then applies the remaining fixed patches.
-Every input and output is hash guarded and the final kernel is repacked and
-read back through img4.
+patch set recorded in the boot baseline, relocates XR display and audio KEXTs,
+then applies the recorded audio consumer fixes. Every input and output is hash
+guarded and the final kernel is repacked and read back through IMG4.
 """
 from __future__ import annotations
 
@@ -14,6 +13,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .audio_kext_transplant import transplant as transplant_audio_kexts
 from .config import load, save
 from .display_transplant import transplant
 from .source_boot import digest
@@ -21,8 +21,27 @@ from .source_boot import digest
 BASE_SHA256 = "48a78c14d093a427e66a55d0a414b4a01383585ba101575e4cb3048038d4b8fd"
 V18_SHA256 = "2495553fb9a4bffffde53cffcb4952b2f1d68a075d5c2f7b1b6658e3493d321e"
 DISPLAY_SHA256 = "ff209ed23172eb4d64720acb80aa7db3bbe77450608aff125aee1329751815e4"
-FINAL_SHA256 = "c7babba1437187d71cc79b526986585263fdd945ef268d6742ad1bcdf70858bc"
+PRE_AUDIO_SHA256 = "c7babba1437187d71cc79b526986585263fdd945ef268d6742ad1bcdf70858bc"
+AUDIO_RELOCATED_SHA256 = "4130c4ef44049254ca55db4492c30a77bdce21b646409846327e44b0903df095"
+FINAL_SHA256 = "d47179707bbcb3b5bd6b7433e1cc22a628f6ab9f47551c0850decc0d93f53724"
 MAINTENANCE_SHA256 = "98ac6436a2a9fb8af106468da84454545107d4302561ebe1660c6a171a66f0c4"
+
+# These byte anchors are from the independently read-back V83, V84, and V85
+# KernelCaches. They break the XR codec start cycle, skip waits for the XR's
+# absent haptics interface, and correct the consumers affected by the moved
+# audio objects.
+AUDIO_RUNTIME_PATCHES = (
+    (0x20B4F68, "dd36e297", "000080d2"),
+    (0x20AC628, "2d59e297", "000080d2"),
+    (0x20AC6F0, "fb58e297", "000080d2"),
+    (0x20AC7CC, "c458e297", "000080d2"),
+    (0x208E934, "a10240f9", "a19241f9"),
+    (0x20C4F70, "e8f241b9", "e81245b9"),
+    (0x20C4F78, "e8f201b9", "e81205b9"),
+    (0x20CBCFC, "e1be47f9", "e14e41f9"),
+    (0x20CBD70, "e1be47f9", "e14e41f9"),
+    (0x20CC06C, "e1be47f9", "e14e41f9"),
+)
 
 # iPad 23A355 donor kernel compatibility changes, generated from the reviewed
 # V13/V18 baseline. Each entry is (file offset, expected bytes, replacement).
@@ -152,11 +171,12 @@ def _im4p_fields(path: Path) -> tuple[str, str]:
     return fields[1][1].decode("ascii"), fields[2][1].decode("ascii")
 
 
-def build(ipad_dir: Path, phone_dir: Path, output: Path, ipsw_tool: Path,
+def build(xr_dir: Path, ipad_dir: Path, phone_dir: Path, output: Path, ipsw_tool: Path,
           img4_tool: Path, *, force: bool = False) -> dict:
     for tool in (ipsw_tool, img4_tool):
         if not tool.is_file():
             raise FileNotFoundError(tool)
+    xr_raw = xr_dir / "KernelCache.raw"
     ipad_raw = ipad_dir / "KernelCache.raw"
     phone_raw = phone_dir / "KernelCache.raw"
     ipad_im4p = ipad_dir / "KernelCache.im4p"
@@ -172,6 +192,7 @@ def build(ipad_dir: Path, phone_dir: Path, output: Path, ipsw_tool: Path,
     base = _apply(ipad_raw.read_bytes(), BASE_PATCHES, "A12 基础")
     if digest_bytes(base) != V18_SHA256:
         raise ValueError("A12 基础兼容补丁结果不符")
+    audio_report = None
     with tempfile.TemporaryDirectory(dir=output) as temporary:
         display = Path(temporary) / "display.macho"
         host = Path(temporary) / "host-v18.macho"
@@ -180,7 +201,18 @@ def build(ipad_dir: Path, phone_dir: Path, output: Path, ipsw_tool: Path,
         relocated = display.read_bytes()
         if digest_bytes(relocated) != DISPLAY_SHA256:
             raise ValueError("显示 KEXT 移植结果不符")
-        final = _apply(relocated, FINAL_PATCHES, "最终")
+        pre_audio = _apply(relocated, FINAL_PATCHES, "最终基础")
+        if digest_bytes(pre_audio) != PRE_AUDIO_SHA256:
+            raise ValueError("XR26 音频移植前内核哈希不符")
+        pre_audio_path = Path(temporary) / "pre-audio.macho"
+        audio_kernel_path = Path(temporary) / "audio.macho"
+        pre_audio_path.write_bytes(pre_audio)
+        audio_report = transplant_audio_kexts(pre_audio_path, xr_raw, phone_raw,
+                                              audio_kernel_path)
+        audio_kernel = audio_kernel_path.read_bytes()
+        if digest_bytes(audio_kernel) != AUDIO_RELOCATED_SHA256:
+            raise ValueError("XR CS42L75 / iPhone 11 audio KEXT transplant result differs")
+        final = _apply(audio_kernel, AUDIO_RUNTIME_PATCHES, "audio routing and consumer")
     if digest_bytes(final) != FINAL_SHA256:
         raise ValueError("XR26 KernelCache 最终哈希不符")
     macho = output / "KernelCache.macho"
@@ -196,11 +228,19 @@ def build(ipad_dir: Path, phone_dir: Path, output: Path, ipsw_tool: Path,
                        stdout=subprocess.DEVNULL)
         if digest(readback) != FINAL_SHA256:
             raise ValueError("KernelCache IM4P 回读不符")
-    result = {"ipad_kernel_sha256": digest(ipad_raw), "phone_kernel_sha256": digest(phone_raw),
+    result = {"xr_kernel_sha256": digest(xr_raw), "ipad_kernel_sha256": digest(ipad_raw),
+              "phone_kernel_sha256": digest(phone_raw),
               "final_sha256": FINAL_SHA256,
               "files": {"KernelCache.macho": digest(macho), "KernelCache.im4p": digest(im4p)},
               "base_patches": len(BASE_PATCHES), "final_patches": len(FINAL_PATCHES),
-              "display_transplant": True, "offline_verified": True, "reused": False}
+              "display_transplant": True,
+              "audio_kext_transplant": {
+                  "added": sorted(audio_report["transplanted"]),
+                  "removed": sorted(audio_report["removed_victims"]),
+                  "transplant_sha256": AUDIO_RELOCATED_SHA256,
+                  "runtime_patches": len(AUDIO_RUNTIME_PATCHES),
+              },
+              "offline_verified": True, "reused": False}
     save(report_path, result)
     return result
 

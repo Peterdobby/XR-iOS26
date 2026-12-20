@@ -11,6 +11,12 @@ from xr26_inspector import source_boot
 
 
 class SourceBootTests(unittest.TestCase):
+    def test_audio_builder_inputs_are_extracted_from_xr_and_phone_ipsws(self):
+        self.assertIn("KernelCache", source_boot.COMPONENTS["xr"])
+        self.assertIn("KernelCache", source_boot.RAW["xr"])
+        self.assertIn("AOP", source_boot.COMPONENTS["xr"])
+        self.assertIn("AOP", source_boot.RAW["xr"])
+
     def test_selects_only_erase_identity(self):
         base = {"Info": {"DeviceClass": "n841ap", "Variant": "Customer Erase Install (IPSW)"}}
         identities = [base, {"Info": {"DeviceClass": "n841ap", "Variant": "Customer Upgrade Install (IPSW)"}}]

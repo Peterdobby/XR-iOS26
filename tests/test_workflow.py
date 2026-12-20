@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -94,30 +94,40 @@ class WorkflowTests(unittest.TestCase):
                 return result or {}
             return call
         fake = FakeRemote()
-        with patch.object(workflow, "audit", return_value={
-                "xr": {"sha256": "a"}, "ipad": {"sha256": "b"}, "phone": {"sha256": "c"}}), patch.object(workflow.boot_transport, "validate_maintenance", return_value={
-                "target": {"ECID": 123}}), patch.object(workflow.boot_transport, "validate_disk"), patch.object(
-                workflow.system_plan, "plan_images", return_value={"target_volumes": {}}), patch.object(
-                workflow, "built_inputs", return_value={}), patch.object(
-                workflow, "overlay_inputs", return_value={}), patch.object(
-                workflow, "nano_stub_inputs", return_value={}), patch.object(
-                workflow.disk_ssh, "extract_payload", return_value={}), patch.object(
-                workflow.trustcache, "missing_cdhashes", return_value=[]), patch.object(
-                workflow.ramdisk_deploy, "deploy_fixes", side_effect=[
-                    {"complete": True, "total_files": 218}, {}]) as deploy, patch.object(
-                workflow.system_deploy, "USBRemote", return_value=fake), patch.object(
-                workflow.role_apply, "verify_identity", side_effect=step("identity")), patch.object(
-                workflow.system_deploy, "populate", side_effect=step("volumes")), patch.object(
-                workflow.data_prepare, "prepare", side_effect=step("data")), patch.object(
-                workflow.preboot_prepare, "prepare", side_effect=step("preboot")), patch.object(
-                workflow.nano_stub_deploy, "stage", side_effect=step("nano")), patch.object(
-                workflow.device_fixes, "stage", side_effect=step("resources")), patch.object(
-                workflow.boot_overlays, "stage", side_effect=step("overlays")), patch.object(
-                workflow.role_apply, "apply", side_effect=step("roles")), patch.object(
-                workflow.data_migration, "stage", side_effect=step("migration")), patch.object(
-                workflow.service_state, "reconcile", side_effect=step("services")), patch.object(
-                workflow.activation_records, "capture", side_effect=step("activation_backup", {"files": {}})), patch.object(
-                workflow.activation_records, "restore", side_effect=step("activation_restore", {})):
+        patches = (
+            patch.object(workflow, "audit", return_value={
+                "xr": {"sha256": "a"}, "ipad": {"sha256": "b"}, "phone": {"sha256": "c"}}),
+            patch.object(workflow.boot_transport, "validate_maintenance",
+                         return_value={"target": {"ECID": 123}}),
+            patch.object(workflow.boot_transport, "validate_disk"),
+            patch.object(workflow.system_plan, "plan_images", return_value={"target_volumes": {}}),
+            patch.object(workflow, "built_inputs", return_value={}),
+            patch.object(workflow, "overlay_inputs", return_value={}),
+            patch.object(workflow, "nano_stub_inputs", return_value={}),
+            patch.object(workflow.disk_ssh, "extract_payload", return_value={}),
+            patch.object(workflow.trustcache, "missing_cdhashes", return_value=[]),
+            patch.object(workflow.system_deploy, "USBRemote", return_value=fake),
+            patch.object(workflow.role_apply, "verify_identity", side_effect=step("identity")),
+            patch.object(workflow.system_deploy, "populate", side_effect=step("volumes")),
+            patch.object(workflow.data_prepare, "prepare", side_effect=step("data")),
+            patch.object(workflow.preboot_prepare, "prepare", side_effect=step("preboot")),
+            patch.object(workflow.nano_stub_deploy, "stage", side_effect=step("nano")),
+            patch.object(workflow.device_fixes, "stage", side_effect=step("resources")),
+            patch.object(workflow.boot_overlays, "stage", side_effect=step("overlays")),
+            patch.object(workflow.role_apply, "apply", side_effect=step("roles")),
+            patch.object(workflow.data_migration, "stage", side_effect=step("migration")),
+            patch.object(workflow.service_state, "reconcile", side_effect=step("services")),
+            patch.object(workflow.activation_records, "capture",
+                         side_effect=step("activation_backup", {"files": {}})),
+            patch.object(workflow.activation_records, "restore",
+                         side_effect=step("activation_restore", {})),
+        )
+        with ExitStack() as stack:
+            for active_patch in patches:
+                stack.enter_context(active_patch)
+            deploy = stack.enter_context(patch.object(
+                workflow.ramdisk_deploy, "deploy_fixes",
+                side_effect=[{"complete": True, "total_files": 218}, {}]))
             result = workflow.flash(self.config, loader=Path("loader"), irecovery=Path("irecovery"),
                                     ssh_key=Path("key"), execute=True, maintenance_ready=True)
         self.assertEqual(order, ["identity", "activation_backup", "volumes", "data", "preboot", "nano", "resources", "overlays", "roles", "migration", "services", "activation_restore"])

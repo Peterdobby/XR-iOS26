@@ -18,11 +18,11 @@ from .config import load, save
 
 BOARD = {"xr": "n841ap", "ipad": frozenset({"j210ap", "j211ap", "j217ap", "j218ap"}), "phone": "n104ap"}
 COMPONENTS = {
-    "xr": ("iBSS", "iBEC", "DeviceTree", "RestoreSEP", "ISP", "GFX", "ANE", "SIO"),
+    "xr": ("KernelCache", "AOP", "iBSS", "iBEC", "DeviceTree", "RestoreSEP", "ISP", "GFX", "ANE", "SIO"),
     "ipad": ("KernelCache", "RestoreRamDisk", "RestoreTrustCache", "Cryptex1,SystemTrustCache", "GFX", "ANE", "SIO"),
     "phone": ("KernelCache", "StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"),
 }
-RAW = {"xr": ("iBSS", "iBEC", "DeviceTree", "RestoreSEP", "ISP"),
+RAW = {"xr": ("KernelCache", "AOP", "iBSS", "iBEC", "DeviceTree", "RestoreSEP", "ISP"),
        "ipad": ("KernelCache", "RestoreRamDisk", "RestoreTrustCache", "Cryptex1,SystemTrustCache", "GFX", "ANE", "SIO"),
        "phone": ("KernelCache", "StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache")}
 

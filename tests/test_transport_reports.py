@@ -69,6 +69,14 @@ class TransportReportTests(unittest.TestCase):
         self.assertEqual(set(files), {"iBSS.raw", "important.json"})
 
     def test_maintenance_and_disk_accept_changed_or_missing_legacy_runtime_report(self):
+        self.assertIn(("AOP.img4", "firmware"), boot_transport.DISK_SEQUENCE)
+        self.assertLess(
+            boot_transport.DISK_SEQUENCE.index(("AOP.img4", "firmware")),
+            boot_transport.DISK_SEQUENCE.index(("DeviceTree.img4", "devicetree")))
+        self.assertIn(("AOP.img4", "AOP.im4p", "aopf"), bootchain_build.DISK_CONTAINERS)
+        source_files = bootchain_build._source_files(self.root, "disk")
+        self.assertEqual(source_files["AOP.bin"], self.root / "stock-boot-inputs/xr/AOP.raw")
+        self.assertEqual(ticketed_candidate.RAW_PAYLOADS["AOP.img4"], "AOP.bin")
         for role, validate in (("maintenance", boot_transport.validate_maintenance),
                                ("disk", boot_transport.validate_disk)):
             for hash_payloads in (True, False):

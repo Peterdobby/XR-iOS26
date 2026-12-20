@@ -21,6 +21,7 @@ from .trustcache_v1 import code_directory_hashes, update_v1
 DISK_CONTAINERS = (
     ("iBEC.img4", "iBEC.im4p", "ibec"),
     ("RestoreTrustCache.img4", "RestoreTrustCache.im4p", "rtsc"),
+    ("AOP.img4", "AOP.im4p", "aopf"),
     ("DeviceTree.img4", "DeviceTree.im4p", "rdtr"),
     ("KernelCache.img4", "KernelCache.im4p", "rkrn"),
     ("GFX.img4", "GFX.im4p", "gfxf"),
@@ -146,6 +147,7 @@ def _source_files(root: Path, role: str) -> dict[str, Path]:
             "DeviceTree.im4p": root / "source-devicetree/DeviceTree.im4p", "RestoreTrustCache.bin": root / "source-disk-tc/RestoreTrustCache.bin",
             "RestoreTrustCache.im4p": root / "source-disk-tc/RestoreTrustCache.im4p", "RestoreSEP.bin": stock / "xr/RestoreSEP.raw",
             "RestoreSEP.im4p": stock / "xr/RestoreSEP.im4p", "ISP.bin": stock / "xr/ISP.raw", "ISP.im4p": stock / "xr/ISP.im4p",
+            "AOP.bin": stock / "xr/AOP.raw", "AOP.im4p": stock / "xr/AOP.im4p",
             "GFX.im4p": stock / "ipad/GFX.im4p", "ANE.im4p": stock / "ipad/ANE.im4p", "SIO.im4p": stock / "ipad/SIO.im4p",
         }
     return {
@@ -171,7 +173,8 @@ def build_source_bundles(config: dict, root: Path, ipsw_tool: Path, img4_tool: P
         raise ValueError("缺少三份 IPSW 的完整校验报告，请先运行 verify")
     iboot_build.build(stock / "xr", root / "source-iboot", img4_tool, force=force)
     iboot_build.build_maintenance(stock / "xr", root / "source-maint-iboot", img4_tool, force=force)
-    kernel_build.build(stock / "ipad", stock / "phone", root / "source-kernel", ipsw_tool, img4_tool, force=force)
+    kernel_build.build(stock / "xr", stock / "ipad", stock / "phone",
+                       root / "source-kernel", ipsw_tool, img4_tool, force=force)
     kernel_build.build_maintenance(stock / "ipad", root / "source-maint-kernel", ipsw_tool, img4_tool, force=force)
     device_tree_build.build(stock / "xr", root / "source-devicetree", ipsw_tool, img4_tool, force=force)
     device_tree_build.build_maintenance(stock / "xr", root / "source-maint-dt", ipsw_tool, img4_tool, force=force)

@@ -793,9 +793,10 @@ def main(argv=None):
                 root = Path(cfg["workspace"]) / "xr26-inspector"
                 proof = boot_transport.validate_maintenance(root / "maintenance-candidate-v12o")
                 key = ssh_private_key_path(cfg, args.ssh_key)
-                do_exec = args.execute or (menu and ask_yes("Install XR camera/ISP resources and initialize the software Keychain?"))
+                do_exec = args.execute or (menu and ask_yes("Install XR camera, audio, ISP, and Keychain resources?"))
                 with system_deploy.USBRemote(key) as remote:
-                    result = device_fixes.stage(remote, proof["target"]["ECID"], execute=do_exec)
+                    result = device_fixes.stage(
+                        remote, proof["target"]["ECID"], execute=do_exec)
                 save(root / "device-fixes-result.json", result)
                 print(f"XR resources {'written and read back' if result['device_write_performed'] else 'checked read-only'}.")
             elif action == "stage-boot-overlays":

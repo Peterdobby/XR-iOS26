@@ -89,7 +89,9 @@ the `/var/jb/bin/sh` link, runs a launchd-context registration wrapper and
 checks LaunchServices records. `migration_skip.stage` is an optional marker
 step and reports that its screen-skipping effect is not guaranteed.
 
-`stage-device-fixes` copies XR-specific camera, ISP, media and audio resources from the phone's native volumes, prepares `CMCapture/D79`, and initializes software Keychain state on the new Data volume. It runs after Preboot preparation and before `apply-data-role`. Its default is a read-only identity/layout check; the execute branch ran on the target XR.
+stage-device-fixes --execute copies XR-specific camera and ISP resources, signed XR Multitouch firmware, and native N841 audio tunings. It generates N104 aliases with matching internal plist and graph names, fills missing AU and VPV8 presets from the official iPhone 11 23A355 system, creates N104 impulse-response and 3dem aliases, and writes ProductIDOverride=46 on XR26-Data. Existing stale aliases are backed up and repaired. It also initializes software Keychain state. The step runs after Preboot preparation and before apply-data-role. Its default is a read-only identity and layout check.
+
+The source KernelCache builder extracts inputs from the three selected IPSWs. It relocates the XR CS42L75 and iPhone 11 CS35L27 and embedded audio resource drivers, applies the V83/V84 audio start and missing-haptics fixes, then applies the six V85 address consumer fixes. The final offline KernelCache hash must match the recorded V85 hash. The XR IPSW supplies AOP firmware. Finalization wraps it with the current-device ticket, and the disk boot sequence sends it before DeviceTree.
 
 `stage-boot-overlays` runs in the same interval. It installs the signed mount wrapper and patched `usermanagerd` built from the selected iPhone 11 OS image, then copies XR-native Wi-Fi and optional Bluetooth firmware from the original System volume. It verifies local binary hashes against build reports and their CDHashes against the disk candidate before writing. Its execute branch ran on the target XR.
 

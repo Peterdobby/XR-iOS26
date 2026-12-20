@@ -18,6 +18,7 @@ RAW_PAYLOADS = {
     "DeviceTree.img4": "DeviceTree.dtb",
     "KernelCache.img4": "KernelCache.macho",
     "ISP.img4": "ISP.bin",
+    "AOP.img4": "AOP.bin",
     "SEP.img4": "RestoreSEP.bin",
 }
 
@@ -51,7 +52,8 @@ def finalize_with_ticket(source_bundle: Path, candidate_dir: Path, ticket: Path,
         if not source.is_file() or _sha256(source) != record.get("sha256"):
             raise ValueError(f"原启动容器损坏: {name}")
         raw_name = RAW_PAYLOADS.get(name)
-        if raw_name and name not in ("RestoreTrustCache.img4", "RestoreRamDisk.img4"):
+        if (raw_name and raw_name in candidate["files"]
+                and name not in ("RestoreTrustCache.img4", "RestoreRamDisk.img4")):
             if candidate["files"][raw_name]["sha256"] != record.get("payload_sha256"):
                 raise ValueError(f"原容器载荷与候选不匹配: {name}")
     target = candidate_dir / "ticketed"
