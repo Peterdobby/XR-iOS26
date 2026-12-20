@@ -89,9 +89,7 @@ the `/var/jb/bin/sh` link, runs a launchd-context registration wrapper and
 checks LaunchServices records. `migration_skip.stage` is an optional marker
 step and reports that its screen-skipping effect is not guaranteed.
 
-`stage-device-fixes` copies XR-specific camera, ISP and media resources from the phone's native volumes, prepares `CMCapture/D79`, and restores signed Multitouch firmware from the XR's own Preboot. Add `--audio-tunings` to its execute invocation only when using a separately validated audio-capable boot candidate. This opt-in audio step copies native N841 tunings and impulse responses, generates N104 filename aliases while changing internal routing names, fills AU/VPV8 gaps from the official iPhone 11 system, and sets `ProductIDOverride=46` on XR26-Data. Existing stale aliases are backed up and corrected. The step also initializes software Keychain state. It runs after Preboot preparation and before `apply-data-role`. Its default is a read-only identity/layout check. The base step ran on the target XR; the audio step has offline tests but has not run through this CLI on a device.
-
-With the existing maintenance environment connected over USB SSH, run `./xr26.sh stage-device-fixes --audio-tunings --execute` to include the audio data step. Its result is saved to `device-fixes-result.json` in the local workspace.
+`stage-device-fixes` copies XR-specific camera, ISP, media and audio resources from the phone's native volumes, prepares `CMCapture/D79`, and initializes software Keychain state on the new Data volume. It runs after Preboot preparation and before `apply-data-role`. Its default is a read-only identity/layout check; the execute branch ran on the target XR.
 
 `stage-boot-overlays` runs in the same interval. It installs the signed mount wrapper and patched `usermanagerd` built from the selected iPhone 11 OS image, then copies XR-native Wi-Fi and optional Bluetooth firmware from the original System volume. It verifies local binary hashes against build reports and their CDHashes against the disk candidate before writing. Its execute branch ran on the target XR.
 

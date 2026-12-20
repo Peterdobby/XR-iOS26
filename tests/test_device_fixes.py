@@ -45,12 +45,9 @@ class DeviceFixesTests(unittest.TestCase):
         volumes = {"System": "/dev/disk1s1", "Preboot": "/dev/disk1s6",
                    "XR26-System": "/dev/disk1s9", "XR26-Data": "/dev/disk1s12"}
         with patch.object(device_fixes, "verify_identity"), patch.object(
-                device_fixes, "_layout", return_value=(volumes, {})), patch.object(
-                device_fixes.audio_tunings, "stage", return_value={"alias_created": 4}) as audio_stage:
-            result = device_fixes.stage(remote, 123, execute=True, include_audio_tunings=True)
-        audio_stage.assert_called_once_with(remote)
+                device_fixes, "_layout", return_value=(volumes, {})):
+            result = device_fixes.stage(remote, 123, execute=True)
         self.assertTrue(result["camera_resources_ready"])
-        self.assertEqual(result["audio_tunings"]["alias_created"], 4)
         self.assertTrue(result["keychain"]["master_generated"])
         self.assertEqual(result["multitouch"]["sha256"], device_fixes.hashlib.sha256(remote.native_touch).hexdigest())
         self.assertEqual(remote.files[device_fixes.SYSTEM_MULTITOUCH], remote.native_touch)
@@ -59,24 +56,13 @@ class DeviceFixesTests(unittest.TestCase):
                             for command in remote.commands))
         self.assertTrue(any("--umount /mnt11" in command for command in remote.commands))
 
-    def test_default_stage_does_not_enable_experimental_audio_routing(self):
-        remote = FakeRemote()
-        volumes = {"System": "/dev/disk1s1", "Preboot": "/dev/disk1s6",
-                   "XR26-System": "/dev/disk1s9", "XR26-Data": "/dev/disk1s12"}
-        with patch.object(device_fixes, "verify_identity"), patch.object(
-                device_fixes, "_layout", return_value=(volumes, {})), patch.object(
-                device_fixes.audio_tunings, "stage") as audio_stage:
-            result = device_fixes.stage(remote, 123, execute=True)
-        audio_stage.assert_not_called()
-        self.assertNotIn("audio_tunings", result)
-
     def test_read_only_stage_does_not_mount_or_write(self):
         remote = FakeRemote()
         volumes = {"System": "/dev/disk1s1", "Preboot": "/dev/disk1s6",
                    "XR26-System": "/dev/disk1s9", "XR26-Data": "/dev/disk1s12"}
         with patch.object(device_fixes, "verify_identity"), patch.object(
                 device_fixes, "_layout", return_value=(volumes, {})):
-            result = device_fixes.stage(remote, 123, include_audio_tunings=True)
+            result = device_fixes.stage(remote, 123)
         self.assertFalse(result["device_write_performed"])
         self.assertEqual(remote.commands, [])
 
