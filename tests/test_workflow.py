@@ -115,10 +115,12 @@ class WorkflowTests(unittest.TestCase):
                 workflow.boot_overlays, "stage", side_effect=step("overlays")), patch.object(
                 workflow.role_apply, "apply", side_effect=step("roles")), patch.object(
                 workflow.data_migration, "stage", side_effect=step("migration")), patch.object(
-                workflow.service_state, "reconcile", side_effect=step("services")):
+                workflow.service_state, "reconcile", side_effect=step("services")), patch.object(
+                workflow.activation_records, "capture", side_effect=step("activation_backup", {"files": {}})), patch.object(
+                workflow.activation_records, "restore", side_effect=step("activation_restore", {})):
             result = workflow.flash(self.config, loader=Path("loader"), irecovery=Path("irecovery"),
                                     ssh_key=Path("key"), execute=True, maintenance_ready=True)
-        self.assertEqual(order, ["identity", "volumes", "data", "preboot", "nano", "resources", "overlays", "roles", "migration", "services"])
+        self.assertEqual(order, ["identity", "activation_backup", "volumes", "data", "preboot", "nano", "resources", "overlays", "roles", "migration", "services", "activation_restore"])
         expected_stages = (self.root / "xr26-inspector/h11_stage", optional,
                            self.root / "xr26-inspector/timing_stage")
         self.assertEqual(deploy.call_args_list[0].kwargs["stage_dirs"], expected_stages)
@@ -165,6 +167,7 @@ class WorkflowTests(unittest.TestCase):
                 workflow.ramdisk_deploy, "deploy_fixes", return_value={"complete": True, "total_files": 218}), patch.object(
                 workflow.system_deploy, "USBRemote", return_value=FakeRemote()), patch.object(
                 workflow.role_apply, "verify_identity"), patch.object(
+                workflow.activation_records, "capture", return_value={"files": {}}), patch.object(
                 workflow.system_deploy, "populate", side_effect=populate), patch.object(
                 workflow.data_prepare, "prepare") as data:
             with self.assertRaisesRegex(RuntimeError, "unmount is busy"):

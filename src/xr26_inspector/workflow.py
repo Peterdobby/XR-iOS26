@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from . import (asset_stage, boot, boot_candidate, boot_overlays, bootchain_build, components_build, data_migration, device_fixes, device_tree_build, disk_ssh,
+from . import (activation_records, asset_stage, boot, boot_candidate, boot_overlays, bootchain_build, components_build, data_migration, device_fixes, device_tree_build, disk_ssh,
                image_extract, image_mount, iboot_build, maintenance_candidate, nano_stub_deploy, nano_stubs_build, overlays_build, preboot_prepare, ramdisk_deploy,
                receive_build, role_apply, role_helper_build, runtime_build, service_state, system_deploy,
                system_plan, ticketed_candidate, timing_assets, trustcache, boot_transport, source_boot,
@@ -289,8 +289,9 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         stage_dirs=stage_dirs, verify_asset_hashes=False)
     if not preview["complete"]:
         raise ValueError("兼容产物部署清单不完整: " + "; ".join(preview["missing"] + preview["problems"]))
-    steps = ["maintenance_ram_upload", "populate_xr26_volumes", "prepare_xr26_data",
-             "prepare_preboot", "stage_xr_resources", "stage_boot_overlays", "apply_data_roles",
+    steps = ["maintenance_ram_upload", "capture_activation_records", "populate_xr26_volumes",
+             "prepare_xr26_data", "prepare_preboot", "stage_xr_resources",
+             "stage_boot_overlays", "apply_data_roles", "restore_activation_records",
              "deploy_runtime_and_assets", "reboot"]
     state = {"steps": steps, "planned_files": preview["total_files"],
              "transfer_verification": "sha384" if verify_transfers else "size",
@@ -308,11 +309,24 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         state["completed"].append("maintenance_ram_upload")
         save(root / "flash-state.json", state)
     with system_deploy.USBRemote(ssh_key, verify_transfers=verify_transfers) as remote:
-        _stage_progress(2, len(steps), "Checking device identity and populating XR26 volumes")
+        _stage_progress(2, len(steps), "Backing up same-device iOS 18 activation records")
         role_apply.verify_identity(remote, maintenance_proof["target"]["ECID"])
         if maintenance_ready:
             state["completed"].append("maintenance_ram_upload")
             state["resumed_over_ssh"] = True
+        try:
+            state["activation_backup"] = activation_records.capture(
+                remote, maintenance_proof["target"]["ECID"], root,
+                custom["ipsw_sha256"]["xr"])
+        except BaseException as error:
+            state["failure"] = {"stage": "capture_activation_records",
+                                "type": type(error).__name__, "message": str(error)}
+            save(root / "flash-state.json", state)
+            raise
+        state["completed"].append("capture_activation_records")
+        save(root / "flash-state.json", state)
+
+        _stage_progress(3, len(steps), "Checking device identity and populating XR26 volumes")
         # A stage can copy gigabytes before its final unmount fails. Until it
         # returns, a boolean False would wrongly claim that no writes occurred.
         state.update(device_write_attempted=True, device_write_performed=None,
@@ -330,12 +344,12 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         state["device_write_performed"] = True
         state["volume_population_status"] = "complete"
         save(root / "flash-state.json", state)
-        _stage_progress(3, len(steps), "Preparing XR26 Data")
+        _stage_progress(4, len(steps), "Preparing XR26 Data")
         state["data_prepare"] = data_prepare.prepare(
             remote, maintenance_proof["target"]["ECID"], execute=True)
         state["completed"].append("prepare_xr26_data")
         save(root / "flash-state.json", state)
-        _stage_progress(4, len(steps), "Preparing native Preboot")
+        _stage_progress(5, len(steps), "Preparing native Preboot")
         preboot_prepare.prepare(remote, maintenance_proof["target"]["ECID"], execute=True)
         if any(source.startswith("/dev/disk1s") for source, _, _ in
                system_deploy.parse_mounts(remote.run("/sbin/mount"))):
@@ -350,11 +364,11 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         remote.run("/sbin/fsck_apfs -q -y /dev/disk1s6", timeout=1200)
         state["completed"].append("prepare_preboot")
         save(root / "flash-state.json", state)
-        _stage_progress(5, len(steps), "Staging XR camera and Keychain resources")
+        _stage_progress(6, len(steps), "Staging XR camera and Keychain resources")
         device_fixes.stage(remote, maintenance_proof["target"]["ECID"], execute=True)
         state["completed"].append("stage_xr_resources")
         save(root / "flash-state.json", state)
-        _stage_progress(6, len(steps), "Staging early boot overlays and wireless files")
+        _stage_progress(7, len(steps), "Staging early boot overlays and wireless files")
         disk_receiver = root / "disk-receiver/xr26_receive"
         boot_overlays.stage(remote, maintenance_proof["target"]["ECID"], overlays, execute=True,
                             disk_ssh_payloads=ssh_payloads, ssh_key=ssh_key,
@@ -362,7 +376,7 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
                             disk_receiver=disk_receiver if disk_receiver.is_file() else None)
         state["completed"].append("stage_boot_overlays")
         save(root / "flash-state.json", state)
-        _stage_progress(7, len(steps), "Applying APFS Data roles")
+        _stage_progress(8, len(steps), "Applying APFS Data roles")
         role_apply.apply(remote, root / "live-role-plan", maintenance_proof["target"]["ECID"], execute=True)
         state["migration"] = data_migration.stage(remote, maintenance_proof["target"]["ECID"],
             execute=True, known_record=load(root / "live-role-plan/data-role-live-plan.json").get("blocks"))
@@ -380,12 +394,24 @@ def flash(config: dict, *, loader: Path, irecovery: Path, ssh_key: Path,
         remote.run("/sbin/fsck_apfs -q -y /dev/disk1s12", timeout=1200)
         state["completed"].append("apply_data_roles")
         save(root / "flash-state.json", state)
-    _stage_progress(8, len(steps), "Deploying runtime libraries, components, and A12 assets")
+        _stage_progress(9, len(steps), "Restoring activation files to XR26-Data")
+        try:
+            state["activation_restore"] = activation_records.restore(
+                remote, maintenance_proof["target"]["ECID"], root,
+                custom["ipsw_sha256"]["xr"])
+        except BaseException as error:
+            state["failure"] = {"stage": "restore_activation_records",
+                                "type": type(error).__name__, "message": str(error)}
+            save(root / "flash-state.json", state)
+            raise
+        state["completed"].append("restore_activation_records")
+        save(root / "flash-state.json", state)
+    _stage_progress(10, len(steps), "Deploying runtime libraries, components, and A12 assets")
     ramdisk_deploy.deploy_fixes(tccd_dir=root, ssh_key=ssh_key, dry_run=False,
         trustcache_bin=disk / "RestoreTrustCache.bin", binary_overrides=binaries,
         stage_dirs=stage_dirs, verify_asset_hashes=False)
     state["completed"].extend(("deploy_runtime_and_assets", "reboot"))
-    _stage_progress(9, len(steps), "Rebooting the device")
+    _stage_progress(11, len(steps), "Rebooting the device")
     state["awaiting_pwned_dfu_for_disk_boot"] = True
     save(root / "flash-state.json", state)
     return state

@@ -20,3 +20,9 @@ checkpoint.json
 inventory.json
 verified.json
 config.json
+**/activation_record.plist
+**/com.apple.commcenter.device_specific_nobackup.plist
+**/com.apple.purplebuddy.plist
+**/IC-Info.sisv
+**/mobileactivationd_data_ark.plist
+**/activation-records/

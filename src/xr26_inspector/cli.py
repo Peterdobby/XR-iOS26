@@ -257,6 +257,17 @@ def ssh_private_key_path(config: dict, explicit: Path | None) -> Path:
     return private
 
 
+def print_activation_restore(state: dict) -> None:
+    backup = state.get("activation_backup")
+    restored = state.get("activation_restore")
+    if not isinstance(backup, dict) or not isinstance(restored, dict):
+        return
+    count = len(restored.get("files_written", [])) + len(restored.get("files_reused", []))
+    print(f"Private same-device activation backup saved under {backup['backup_directory']} "
+          f"({len(backup.get('files', {}))} files, reused={backup.get('reused', False)})")
+    print(f"Restored {count} activation files. Their flags are uchg and directory flags remain none.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="iOS 26.0.1 for iPhone XR (N841AP) CLI")
     parser.add_argument(
@@ -432,13 +443,16 @@ def main(argv=None):
                         execute=args.execute, maintenance_ready=args.maintenance_ready,
                         verify_transfers=args.verify_transfers,
                         serial=Path(args.serial) if args.capture_serial else None)
+                    if args.execute:
+                        print_activation_restore(state)
                     print(f"Full workflow {'device installation stages finished' if args.execute else 'dry-run passed'}: {state['planned_files']} planned files. Device boot still needs validation.")
             elif action in ("flash", "resume"):
                 cfg = settings(CONFIG)
                 if not cfg:
                     raise ValueError("Run make-custom first")
                 key = ssh_private_key_path(cfg, args.ssh_key)
-                do_exec = action == "resume" or args.execute or (menu and ask_yes("Execute device installation with the built candidates now?"))
+                do_exec = action == "resume" or args.execute or (menu and ask_yes(
+                    "Execute installation with private same-device activation backup and restore?"))
                 resume_maintenance = action == "resume" or args.maintenance_ready
                 if action == "resume":
                     print("Resuming installation over USB SSH. The live XR identity will be checked before writes.", flush=True)
@@ -495,6 +509,7 @@ def main(argv=None):
                     verify_transfers=args.verify_transfers,
                     serial=Path(args.serial) if args.capture_serial else None)
                 if do_exec:
+                    print_activation_restore(state)
                     print(f"Device installation stages finished: {state['completed']}. Disk boot requires pwned DFU and a ticket matching the current nonce after restart.")
                     boot_now = args.boot_after_install or (menu and ask_yes("Attempt disk boot after the device re-enters pwned DFU?"))
                     if boot_now:
