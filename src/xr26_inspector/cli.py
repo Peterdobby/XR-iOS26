@@ -309,6 +309,8 @@ def main(argv=None):
     parser.add_argument("--use-built", action="store_true", help="Use the eight newly built binaries for TrustCache")
     parser.add_argument("--force", action="store_true", help="Ignore cached verification results")
     parser.add_argument("--execute", action="store_true", help="Perform device writes or boot; default is dry-run")
+    parser.add_argument("--audio-tunings", action="store_true",
+                        help="Include experimental N841/N104 audio tunings with stage-device-fixes")
     parser.add_argument("--maintenance-ready", action="store_true", help="Resume over SSH in an already booted maintenance environment")
     parser.add_argument("--verify-transfers", action="store_true", help="Opt in to full image readback hashes during transfer and resume")
     parser.add_argument("--boot-after-install", action="store_true", help="Prompt for pwned DFU and attempt disk boot after installation")
@@ -795,7 +797,9 @@ def main(argv=None):
                 key = ssh_private_key_path(cfg, args.ssh_key)
                 do_exec = args.execute or (menu and ask_yes("Install XR camera/ISP resources and initialize the software Keychain?"))
                 with system_deploy.USBRemote(key) as remote:
-                    result = device_fixes.stage(remote, proof["target"]["ECID"], execute=do_exec)
+                    result = device_fixes.stage(
+                        remote, proof["target"]["ECID"], execute=do_exec,
+                        include_audio_tunings=args.audio_tunings)
                 save(root / "device-fixes-result.json", result)
                 print(f"XR resources {'written and read back' if result['device_write_performed'] else 'checked read-only'}.")
             elif action == "stage-boot-overlays":

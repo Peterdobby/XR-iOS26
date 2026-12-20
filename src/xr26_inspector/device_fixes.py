@@ -1,4 +1,4 @@
-"""Stage XR camera resources and initialize software keychain on new XR26 volumes."""
+"""Stage XR camera and audio resources on new XR26 volumes."""
 from __future__ import annotations
 
 import hashlib
@@ -6,6 +6,7 @@ import os
 import plistlib
 import re
 
+from . import audio_tunings
 from .role_apply import verify_identity
 from .system_deploy import EXPECTED_DEVICES, _layout
 
@@ -119,7 +120,8 @@ def _enable_camera_services(remote) -> list[str]:
     return changed
 
 
-def stage(remote, expected_ecid: int, *, execute: bool = False) -> dict:
+def stage(remote, expected_ecid: int, *, execute: bool = False,
+          include_audio_tunings: bool = False) -> dict:
     verify_identity(remote, expected_ecid)
     volumes, _ = _layout(remote)
     if volumes.get("System") != "/dev/disk1s1" or volumes.get("Preboot") != "/dev/disk1s6":
@@ -170,12 +172,15 @@ def stage(remote, expected_ecid: int, *, execute: bool = False) -> dict:
         touch = _stage_multitouch(remote, active)
         remote.run(f"[ -f {SYSTEM_CAMERA}/D79/AVCaptureSession.plist ] && "
                    f"[ -f {SYSTEM_CAMERA}/D79/CameraSetup.plist ]")
+        audio = audio_tunings.stage(remote) if include_audio_tunings else None
         keychain = _initialize_keychain(remote)
         enabled = _enable_camera_services(remote)
         result.update(device_write_performed=True, camera_resources_ready=True,
                       isp_sha256=hashlib.sha256(isp).hexdigest(), keychain=keychain,
                       multitouch=touch,
                       camera_service_plists_updated=enabled)
+        if audio is not None:
+            result["audio_tunings"] = audio
     finally:
         for mount in reversed(mounted):
             remote.run(f"/usr/local/bin/xr26_fastcopy --umount {mount}", timeout=120)
