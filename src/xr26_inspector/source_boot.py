@@ -19,11 +19,11 @@ from .config import load, save
 BOARD = {"xr": "n841ap", "ipad": frozenset({"j210ap", "j211ap", "j217ap", "j218ap"}), "phone": "n104ap"}
 COMPONENTS = {
     "xr": ("KernelCache", "AOP", "iBSS", "iBEC", "DeviceTree", "RestoreSEP", "ISP", "GFX", "ANE", "SIO"),
-    "ipad": ("KernelCache", "RestoreRamDisk", "RestoreTrustCache", "Cryptex1,SystemTrustCache", "GFX", "ANE", "SIO"),
+    "ipad": ("KernelCache", "RestoreRamDisk", "RestoreTrustCache", "Cryptex1,SystemTrustCache", "GFX", "ANE", "AVE", "SIO"),
     "phone": ("KernelCache", "StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"),
 }
 RAW = {"xr": ("KernelCache", "AOP", "iBSS", "iBEC", "DeviceTree", "RestoreSEP", "ISP"),
-       "ipad": ("KernelCache", "RestoreRamDisk", "RestoreTrustCache", "Cryptex1,SystemTrustCache", "GFX", "ANE", "SIO"),
+       "ipad": ("KernelCache", "RestoreRamDisk", "RestoreTrustCache", "Cryptex1,SystemTrustCache", "GFX", "ANE", "AVE", "SIO"),
        "phone": ("KernelCache", "StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache")}
 
 
@@ -114,6 +114,21 @@ def _raw_component(container: Path, output: Path, img4_tool: Path, *, force: boo
               "raw_bytes": output.stat().st_size, "reused": False}
     save(stamp, result)
     return result
+
+
+def stage_ipad_ave(config: dict, output: Path, img4_tool: Path | None = None, *,
+                   force: bool = False) -> Path:
+    """Extract and verify only the iPad A12 AVE firmware component."""
+    ipsw = Path(config["ipad"]).expanduser().resolve(strict=True)
+    container = output / "ipad" / "AVE.im4p"
+    with zipfile.ZipFile(ipsw) as archive:
+        manifest = plistlib.loads(archive.read("BuildManifest.plist"))
+        identity = selected_identity(manifest, BOARD["ipad"], ("AVE",))
+        item = identity["Manifest"]["AVE"]
+        _extract_member(archive, item["Info"]["Path"], item["Digest"].hex(), container, force=force)
+    if img4_tool is not None and img4_tool.is_file():
+        _raw_component(container, output / "ipad" / "AVE.raw", img4_tool, force=force)
+    return container
 
 
 def stage(config: dict, output: Path, img4_tool: Path, *, force: bool = False,

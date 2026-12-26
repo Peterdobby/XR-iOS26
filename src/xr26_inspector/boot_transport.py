@@ -27,6 +27,7 @@ DISK_SEQUENCE = (
     ("RestoreTrustCache.img4", "firmware"),
     ("GFX.img4", "firmware"),
     ("ANE.img4", "firmware"),
+    ("AVE.img4", "firmware"),
     ("SIO.img4", "firmware"),
     ("ISP.img4", "firmware"),
     ("AOP.img4", "firmware"),

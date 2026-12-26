@@ -36,7 +36,7 @@ class SourceBootTests(unittest.TestCase):
 
     def test_extract_manifest_digest_and_unpack_resume(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             ipsw = root / "xr.ipsw"
             raw = b"IM4P stock"
             manifest = {"ProductBuildVersion": "22H390", "BuildIdentities": [{
@@ -61,6 +61,36 @@ class SourceBootTests(unittest.TestCase):
             self.assertEqual(runner.call_count, 1)
             self.assertTrue(second["roles"]["xr"]["components"]["iBSS"]["payload"]["reused"])
             self.assertEqual((root / "out/xr/iBSS.raw").read_bytes(), b"unpacked")
+
+    def test_ipad_stage_and_disk_chain_include_ave_firmware(self):
+        from xr26_inspector import boot_transport, bootchain_build
+        self.assertIn("AVE", source_boot.COMPONENTS["ipad"])
+        self.assertIn(("AVE.img4", "AVE.im4p", "avef"), bootchain_build.DISK_CONTAINERS)
+        self.assertIn(("AVE.img4", "firmware"), boot_transport.DISK_SEQUENCE)
+
+    def test_ensure_disk_ave_input_backfills_existing_bundle_without_rebuild(self):
+        from xr26_inspector import boot, bootchain_build
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            ipad_ipsw = root / "ipad.ipsw"
+            ave_im4p = b"IM4P avef stock fixture"
+            manifest = {"ProductBuildVersion": "23A355", "BuildIdentities": [{
+                "Info": {"DeviceClass": "j210ap", "Variant": "Customer Erase Install (IPSW)"},
+                "Manifest": {"AVE": {"Info": {"Path": "Firmware/ave/AppleAVE2FW_H11.im4p"},
+                                     "Digest": hashlib.sha384(ave_im4p).digest()}}}]}
+            with zipfile.ZipFile(ipad_ipsw, "w") as archive:
+                archive.writestr("BuildManifest.plist", plistlib.dumps(manifest))
+                archive.writestr("Firmware/ave/AppleAVE2FW_H11.im4p", ave_im4p)
+            workspace_root = root / "xr26-inspector"
+            source_bundle = workspace_root / "source-disk-bundle"
+            source_bundle.mkdir(parents=True)
+            (source_bundle / "iBSS.raw").write_bytes(b"existing-ibss")
+            bootchain_build._write_bundle(source_bundle, "xr26-source-disk", {"boot_mode": "disk"})
+            cfg = {"ipad": str(ipad_ipsw)}
+            self.assertTrue(bootchain_build.ensure_disk_ave_input(cfg, workspace_root, source_bundle))
+            self.assertEqual((source_bundle / "AVE.im4p").read_bytes(), ave_im4p)
+            self.assertEqual(boot.validate_bundle(source_bundle), source_bundle / "boot.sh")
+            self.assertFalse(bootchain_build.ensure_disk_ave_input(cfg, workspace_root, source_bundle))
 
 
 if __name__ == "__main__":

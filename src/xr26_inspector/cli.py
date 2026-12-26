@@ -115,6 +115,8 @@ def _reticket_boot_candidate(config: dict, candidate: Path, role: str, *,
     fresh = ticket_fetch.fetch(config, irecovery, tsschecker, root / "private-tickets")
     ticket = Path(fresh["ticket"])
     if raw_source:
+        if role == "disk" and bootchain_build.ensure_disk_ave_input(config, root, source_bundle):
+            print("Added AVE.im4p to existing disk source bundle; no reflash required.", flush=True)
         bootchain_build.finalize_source_bundle(source_bundle, candidate, ticket, img4, role=role)
     else:
         ticketed_candidate.finalize_with_ticket(source_bundle, candidate, ticket, img4, allow_fresh=True)
@@ -866,9 +868,22 @@ def main(argv=None):
                 do_exec = args.execute or (menu and ask_yes("Boot iOS 26.0.1 on the XR in pwned DFU?"))
                 candidate = Path(cfg["workspace"]) / "xr26-inspector" / "boot-candidate-v59"
                 if not args.existing_bundle and (candidate / "candidate.json").is_file():
+                    irecovery = args.irecovery_tool or Path(_which("irecovery"))
+                    ave_missing = not (candidate / "ticketed/AVE.img4").is_file()
+                    refresh_ticket = do_exec and (
+                        args.fetch_ticket
+                        or (menu and ave_missing and ask_yes(
+                            "Boot candidate lacks AVE.img4 (video/HEIF fix); fetch a fresh DFU ticket and add it without reflashing?"))
+                    )
+                    if do_exec and ave_missing and not refresh_ticket:
+                        raise ValueError("Existing boot candidate lacks AVE.img4; rerun with --fetch-ticket to add it without reflashing")
+                    if refresh_ticket:
+                        _reticket_boot_candidate(cfg, candidate, "disk", irecovery=irecovery,
+                            tsschecker=args.tsschecker or Path(_which("tsschecker")),
+                            img4=args.img4_tool or Path(_which("img4")))
                     result = boot_transport.boot_disk(candidate,
                         args.loader or Path(_which("usbliter8ctl")),
-                        args.irecovery_tool or Path(_which("irecovery")), execute=do_exec,
+                        irecovery, execute=do_exec,
                         serial=Path(args.serial) if args.capture_serial else None,
                         log_dir=Path(cfg["workspace"]) / "xr26-inspector/logs/disk")
                     print(f"Source-built disk candidate {'uploaded' if do_exec else 'verified offline'}; boot result: {result['boot_result']}")

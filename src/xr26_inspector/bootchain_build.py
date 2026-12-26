@@ -10,7 +10,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from . import device_tree_build, disk_ssh, iboot_build, kernel_build, ramdisk_build
+from . import device_tree_build, disk_ssh, iboot_build, kernel_build, ramdisk_build, source_boot
 from .boot import MUTABLE_BUNDLE_REPORTS, validate_bundle
 from .config import load, save
 from .source_boot import digest
@@ -26,6 +26,7 @@ DISK_CONTAINERS = (
     ("KernelCache.img4", "KernelCache.im4p", "rkrn"),
     ("GFX.img4", "GFX.im4p", "gfxf"),
     ("ANE.img4", "ANE.im4p", "anef"),
+    ("AVE.img4", "AVE.im4p", "avef"),
     ("SIO.img4", "SIO.im4p", "siof"),
     ("ISP.img4", "ISP.im4p", "ispf"),
     ("SEP.img4", "RestoreSEP.im4p", "rsep"),
@@ -148,7 +149,7 @@ def _source_files(root: Path, role: str) -> dict[str, Path]:
             "RestoreTrustCache.im4p": root / "source-disk-tc/RestoreTrustCache.im4p", "RestoreSEP.bin": stock / "xr/RestoreSEP.raw",
             "RestoreSEP.im4p": stock / "xr/RestoreSEP.im4p", "ISP.bin": stock / "xr/ISP.raw", "ISP.im4p": stock / "xr/ISP.im4p",
             "AOP.bin": stock / "xr/AOP.raw", "AOP.im4p": stock / "xr/AOP.im4p",
-            "GFX.im4p": stock / "ipad/GFX.im4p", "ANE.im4p": stock / "ipad/ANE.im4p", "SIO.im4p": stock / "ipad/SIO.im4p",
+            "GFX.im4p": stock / "ipad/GFX.im4p", "ANE.im4p": stock / "ipad/ANE.im4p", "AVE.im4p": stock / "ipad/AVE.im4p", "SIO.im4p": stock / "ipad/SIO.im4p",
         }
     return {
         "iBSS.raw": root / "source-maint-iboot/iBSS.raw", "iBEC.raw": root / "source-maint-iboot/iBEC.raw",
@@ -232,6 +233,30 @@ def build_source_bundles(config: dict, root: Path, ipsw_tool: Path, img4_tool: P
     return {"disk": str(disk_dir), "maintenance": str(maint_dir),
             "disk_report": disk_report, "maintenance_report": maint_report,
             "source_only": True}
+
+
+def ensure_disk_ave_input(config: dict, root: Path, source_bundle: Path) -> bool:
+    """Backfill AVE.im4p into an existing source-disk-bundle without rebuilding."""
+    ave_target = source_bundle / "AVE.im4p"
+    readback_path = source_bundle / "readback.json"
+    if not readback_path.is_file():
+        return False
+    readback = load(readback_path)
+    recorded_files = readback.get("files") if isinstance(readback.get("files"), dict) else {}
+    if ave_target.is_file() and "AVE.im4p" in recorded_files:
+        return False
+    if not config.get("ipad"):
+        raise ValueError("Missing iPad IPSW in configuration to extract AVE.im4p")
+    ave_stock = source_boot.stage_ipad_ave(config, root / "stock-boot-inputs")
+    _copy(ave_stock, source_bundle, "AVE.im4p")
+    records = _records(source_bundle)
+    updated_readback = {**readback, "files": records}
+    save(readback_path, updated_readback)
+    candidate_path = source_bundle / "candidate.json"
+    if candidate_path.is_file():
+        candidate = load(candidate_path)
+        save(candidate_path, {**candidate, "files": records, "offline_payload_verified": True})
+    return True
 
 
 def _extract_payload(img4_tool: Path, source: Path, destination: Path) -> None:
